@@ -110,6 +110,11 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "comId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
           "role": Object {
             "options": Array [
               Object {
@@ -536,7 +541,7 @@ Object {
         "type": "object",
       },
       "name": "completeLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -2386,7 +2391,7 @@ Object {
         "type": "object",
       },
       "name": "getUserInfo",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -4578,7 +4583,7 @@ Object {
         "type": "object",
       },
       "name": "listSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -6367,7 +6372,7 @@ Object {
         "path": "/api/v2/replaceSession",
       },
       "name": "replaceSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -6466,11 +6471,16 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "strictCustomDomain": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "boolean",
+          },
         },
         "type": "object",
       },
       "name": "requestLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -8211,7 +8221,7 @@ Object {
         "type": "object",
       },
       "name": "revokeAllSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -8320,7 +8330,7 @@ Object {
         "type": "object",
       },
       "name": "revokeSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -8694,6 +8704,21 @@ Object {
                     "schema": Object {},
                     "type": "object",
                   },
+                  "comIds": Object {
+                    "description": "Server-wide configuration for comIds. If omitted, then no comIds are reserved.",
+                    "optional": true,
+                    "schema": Object {
+                      "reservedComIds": Object {
+                        "description": "The list of comIds that cannot be automatically approved. Matching is case-insensitive.",
+                        "optional": true,
+                        "schema": Object {
+                          "type": "string",
+                        },
+                        "type": "array",
+                      },
+                    },
+                    "type": "object",
+                  },
                   "defaultFeatures": Object {
                     "optional": true,
                     "schema": Object {
@@ -8934,6 +8959,11 @@ Object {
                             "schema": Object {
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -9722,6 +9752,11 @@ Object {
                             "schema": Object {
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -10668,6 +10703,11 @@ Object {
                               "schema": Object {
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
+                                  "type": "boolean",
+                                },
+                                "autoApprove": Object {
+                                  "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                  "optional": true,
                                   "type": "boolean",
                                 },
                                 "maxDomains": Object {
@@ -11824,6 +11864,12 @@ Object {
                       "delete inst",
                     ],
                   },
+                  "defaultMaxFrameRate": Object {
+                    "description": "The default maximum number of frames per second that the 3D portals should run at. Does not apply while in AR or VR. Can be overridden by setting the maxFrameRate tag on the configBot. If null, then the frame rate is limited only by the display refresh rate. Defaults to null.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "number",
+                  },
                   "disableCollaboration": Object {
                     "nullable": true,
                     "optional": true,
@@ -11936,6 +11982,12 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "type": "string",
+                  },
+                  "renderOnDemand": Object {
+                    "description": "Whether the 3D portals should only be rendered when something has changed. When enabled, the portals stop rendering frames while the scene is idle, which reduces GPU usage and power consumption. Defaults to false.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "boolean",
                   },
                   "requirePrivoLogin": Object {
                     "defaultValue": false,
@@ -13047,6 +13099,11 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "comId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
           "role": Object {
             "options": Array [
               Object {
@@ -13473,7 +13530,7 @@ Object {
         "type": "object",
       },
       "name": "completeLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -15323,7 +15380,7 @@ Object {
         "type": "object",
       },
       "name": "getUserInfo",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -17515,7 +17572,7 @@ Object {
         "type": "object",
       },
       "name": "listSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -19304,7 +19361,7 @@ Object {
         "path": "/api/v2/replaceSession",
       },
       "name": "replaceSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -19403,11 +19460,16 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "strictCustomDomain": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "boolean",
+          },
         },
         "type": "object",
       },
       "name": "requestLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -21148,7 +21210,7 @@ Object {
         "type": "object",
       },
       "name": "revokeAllSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -21257,7 +21319,7 @@ Object {
         "type": "object",
       },
       "name": "revokeSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -21631,6 +21693,21 @@ Object {
                     "schema": Object {},
                     "type": "object",
                   },
+                  "comIds": Object {
+                    "description": "Server-wide configuration for comIds. If omitted, then no comIds are reserved.",
+                    "optional": true,
+                    "schema": Object {
+                      "reservedComIds": Object {
+                        "description": "The list of comIds that cannot be automatically approved. Matching is case-insensitive.",
+                        "optional": true,
+                        "schema": Object {
+                          "type": "string",
+                        },
+                        "type": "array",
+                      },
+                    },
+                    "type": "object",
+                  },
                   "defaultFeatures": Object {
                     "optional": true,
                     "schema": Object {
@@ -21871,6 +21948,11 @@ Object {
                             "schema": Object {
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -22659,6 +22741,11 @@ Object {
                             "schema": Object {
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -23605,6 +23692,11 @@ Object {
                               "schema": Object {
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
+                                  "type": "boolean",
+                                },
+                                "autoApprove": Object {
+                                  "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                  "optional": true,
                                   "type": "boolean",
                                 },
                                 "maxDomains": Object {
@@ -24761,6 +24853,12 @@ Object {
                       "delete inst",
                     ],
                   },
+                  "defaultMaxFrameRate": Object {
+                    "description": "The default maximum number of frames per second that the 3D portals should run at. Does not apply while in AR or VR. Can be overridden by setting the maxFrameRate tag on the configBot. If null, then the frame rate is limited only by the display refresh rate. Defaults to null.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "number",
+                  },
                   "disableCollaboration": Object {
                     "nullable": true,
                     "optional": true,
@@ -24873,6 +24971,12 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "type": "string",
+                  },
+                  "renderOnDemand": Object {
+                    "description": "Whether the 3D portals should only be rendered when something has changed. When enabled, the portals stop rendering frames while the scene is idle, which reduces GPU usage and power consumption. Defaults to false.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "boolean",
                   },
                   "requirePrivoLogin": Object {
                     "defaultValue": false,

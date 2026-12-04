@@ -153,6 +153,7 @@ export default class AuthStudio extends Vue {
     showUpdateComIdConfig: boolean = false;
     showUpdateStudioInfo: boolean = false;
     showRequestComId: boolean = false;
+    comIdRequestPending: boolean = false;
     showUpdateLoomConfig: boolean = false;
     showUpdateHumeConfig: boolean = false;
     showUpdateStoreConfig: boolean = false;
@@ -419,6 +420,13 @@ export default class AuthStudio extends Vue {
         } finally {
             this.addingDomain = false;
         }
+    }
+
+    formatDomainLastChecked(domain: ListedCustomDomain): string {
+        if (!domain.lastCheckedAtMs) {
+            return 'Never';
+        }
+        return new Date(domain.lastCheckedAtMs).toLocaleString();
     }
 
     async verifyDomain(domain: ListedCustomDomain) {
@@ -826,6 +834,7 @@ export default class AuthStudio extends Vue {
             const request: RecordsClientInputs['addStudioMember'] = {
                 studioId: this.studioId,
                 role: this.addMemberRole as StudioAssignmentRole,
+                comId: authManager.getComId() ?? undefined,
             };
             const isEmail = this.addMemberEmail.includes('@');
             if (this.usePrivoLogin && !isEmail) {
@@ -895,7 +904,13 @@ export default class AuthStudio extends Vue {
             this.errors = getFormErrors(result);
             if (result.success === true) {
                 this.showRequestComId = false;
-                this.comId = this.requestedComId = comId;
+                if (result.status === 'approved') {
+                    this.comId = this.requestedComId = result.comId ?? comId;
+                    this.comIdRequestPending = false;
+                } else {
+                    this.comIdRequestPending = true;
+                    this.requestedComId = this.comId;
+                }
             }
         } finally {
             this.isSavingStudio = false;

@@ -105,6 +105,8 @@ import type {
     DomainNameValidator,
     DomainNameVerificationDNSRecord,
 } from './dns/DomainNameValidator';
+import { DEFAULT_MAX_CONSECUTIVE_DOMAIN_CHECK_FAILURES } from './dns/DomainNameValidator';
+import { normalizeDomainName } from './dns/DomainNames';
 import type { WebManifest } from '@casual-simulation/aux-common/common/WebManifest';
 import axios from 'axios';
 import { STORED_AUX_SCHEMA } from './webhooks';
@@ -1421,6 +1423,15 @@ export class RecordsController {
 
         const expectedDomainName = new URL(meta.frontendOrigin).hostname;
 
+        const domainName = normalizeDomainName(request.domain);
+        if (!domainName) {
+            return failure({
+                errorCode: 'unacceptable_request',
+                errorMessage:
+                    'The given domain is not a valid host name. It should look like "app.example.com", without a scheme, port, path or wildcard.',
+            });
+        }
+
         const studio = await this._store.getStudioById(request.studioId);
 
         if (!studio) {
@@ -1460,6 +1471,19 @@ export class RecordsController {
             });
         }
 
+        const existingVerifiedDomain =
+            await this._store.getVerifiedCustomDomainByName(domainName);
+        if (
+            existingVerifiedDomain &&
+            existingVerifiedDomain.studioId !== request.studioId
+        ) {
+            return failure({
+                errorCode: 'domain_already_verified',
+                errorMessage:
+                    'The domain has already been verified by another studio.',
+            });
+        }
+
         if (typeof features.maxDomains === 'number') {
             const domainCount = (
                 await this._store.listCustomDomainsByStudioId(request.studioId)
@@ -1477,7 +1501,7 @@ export class RecordsController {
         const verificationKey = fromByteArray(randomBytes(16));
         const customDomain: CustomDomain = {
             id: uuidv7(),
-            domainName: request.domain,
+            domainName,
             studioId: request.studioId,
             verificationKey,
             expectedHostName: expectedDomainName,
@@ -1595,6 +1619,8 @@ export class RecordsController {
                         id: d.id,
                         domainName: d.domainName,
                         verified: d.verified,
+                        lastCheckedAtMs: d.lastCheckedAtMs ?? null,
+                        consecutiveFailedChecks: d.consecutiveFailedChecks ?? 0,
                     } satisfies ListedCustomDomain)
             ),
         });
@@ -1643,24 +1669,34 @@ export class RecordsController {
             });
         }
 
-        let expectedDomainName: string | undefined =
-            customDomain.expectedHostName;
+        const expectedDomainName = await this._getExpectedHostName(
+            customDomain
+        );
 
         if (!expectedDomainName) {
-            const meta = await this._config.getConfiguration(METADATA_KEY);
+            console.warn(
+                '[RecordsController] [verifyCustomDomain] Frontend origin is not configured. Custom domain verification may not work properly.'
+            );
+            return failure({
+                errorCode: 'not_supported',
+                errorMessage:
+                    'Custom domains are not supported on this server.',
+            });
+        }
 
-            if (!meta?.frontendOrigin) {
-                console.warn(
-                    '[RecordsController] [verifyCustomDomain] Frontend origin is not configured. Custom domain verification may not work properly.'
-                );
-                return failure({
-                    errorCode: 'not_supported',
-                    errorMessage:
-                        'Custom domains are not supported on this server.',
-                });
-            }
-
-            expectedDomainName = new URL(meta.frontendOrigin).hostname;
+        const existingVerifiedDomain =
+            await this._store.getVerifiedCustomDomainByName(
+                customDomain.domainName
+            );
+        if (
+            existingVerifiedDomain &&
+            existingVerifiedDomain.id !== customDomain.id
+        ) {
+            return failure({
+                errorCode: 'domain_already_verified',
+                errorMessage:
+                    'The domain has already been verified by another studio.',
+            });
         }
 
         const result = await this._domainNameValidator.validateDomainName(
@@ -1673,9 +1709,163 @@ export class RecordsController {
             return result;
         }
 
-        await this._store.markCustomDomainAsVerified(customDomain.id);
+        await this._store.updateCustomDomainVerification(customDomain.id, {
+            verified: true,
+            lastCheckedAtMs: Date.now(),
+            consecutiveFailedChecks: 0,
+        });
 
         return success();
+    }
+
+    /**
+     * Re-checks the DNS records of every verified custom domain.
+     *
+     * Domains that fail maxConsecutiveFailures checks in a row are marked as unverified so that they are no longer trusted
+     * (for allowed origins, comID login routing, web config, etc.).
+     * A single failed check (e.g. a temporary DNS outage) does not unverify a domain.
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async reverifyCustomDomains(
+        request: ReverifyCustomDomainsRequest
+    ): Promise<ReverifyCustomDomainsResult> {
+        if (!this._domainNameValidator) {
+            return failure({
+                errorCode: 'not_supported',
+                errorMessage:
+                    'Custom domains are not supported on this server.',
+            });
+        }
+
+        const maxConsecutiveFailures = Math.max(
+            1,
+            request.maxConsecutiveFailures ??
+                DEFAULT_MAX_CONSECUTIVE_DOMAIN_CHECK_FAILURES
+        );
+        const batchSize = Math.max(1, request.batchSize ?? 100);
+
+        let checked = 0;
+        let failed = 0;
+        const unverifiedDomainIds: string[] = [];
+
+        // Pages are read by ID so that domains that become unverified
+        // during the run don't cause other domains to be skipped.
+        let afterId: string | null = null;
+        while (true) {
+            const domains = await this._store.listVerifiedCustomDomains(
+                afterId,
+                batchSize
+            );
+            if (domains.length <= 0) {
+                break;
+            }
+            afterId = domains[domains.length - 1].id;
+
+            for (let domain of domains) {
+                checked += 1;
+                const checkResult = await this._checkCustomDomain(domain);
+                const nowMs = Date.now();
+
+                if (checkResult.success === true) {
+                    await this._store.updateCustomDomainVerification(
+                        domain.id,
+                        {
+                            verified: true,
+                            lastCheckedAtMs: nowMs,
+                            consecutiveFailedChecks: 0,
+                        }
+                    );
+                    continue;
+                }
+
+                failed += 1;
+                const consecutiveFailedChecks =
+                    (domain.consecutiveFailedChecks ?? 0) + 1;
+                const shouldUnverify =
+                    consecutiveFailedChecks >= maxConsecutiveFailures;
+
+                if (shouldUnverify) {
+                    console.warn(
+                        `[RecordsController] [reverifyCustomDomains] Custom domain ${domain.domainName} (${domain.id}) for studio ${domain.studioId} failed ${consecutiveFailedChecks} verification checks in a row and is being marked as unverified. Last error: ${checkResult.error.errorCode}: ${checkResult.error.errorMessage}`
+                    );
+                    unverifiedDomainIds.push(domain.id);
+                } else {
+                    console.log(
+                        `[RecordsController] [reverifyCustomDomains] Custom domain ${domain.domainName} (${domain.id}) failed verification check ${consecutiveFailedChecks} of ${maxConsecutiveFailures}: ${checkResult.error.errorCode}: ${checkResult.error.errorMessage}`
+                    );
+                }
+
+                await this._store.updateCustomDomainVerification(domain.id, {
+                    verified: shouldUnverify ? null : true,
+                    lastCheckedAtMs: nowMs,
+                    consecutiveFailedChecks,
+                });
+            }
+
+            if (domains.length < batchSize) {
+                break;
+            }
+        }
+
+        console.log(
+            `[RecordsController] [reverifyCustomDomains] Checked ${checked} custom domains. ${failed} failed. ${unverifiedDomainIds.length} were marked as unverified.`
+        );
+
+        return success({
+            checked,
+            failed,
+            unverifiedDomainIds,
+        });
+    }
+
+    /**
+     * Runs the DNS verification for the given domain.
+     * Errors thrown by the validator (e.g. DNS timeouts) are treated as failed checks.
+     * @param domain The domain to check.
+     */
+    private async _checkCustomDomain(
+        domain: CustomDomain
+    ): Promise<Result<void, SimpleError>> {
+        try {
+            const expectedHostName = await this._getExpectedHostName(domain);
+            return await this._domainNameValidator.validateDomainName(
+                domain.domainName,
+                domain.verificationKey,
+                expectedHostName ?? ''
+            );
+        } catch (err) {
+            console.error(
+                `[RecordsController] [reverifyCustomDomains] Error while checking custom domain ${domain.domainName} (${domain.id}):`,
+                err
+            );
+            return failure({
+                errorCode: 'server_error',
+                errorMessage: `An error occurred while checking the domain: ${
+                    err?.code ?? err?.message ?? err
+                }`,
+            });
+        }
+    }
+
+    /**
+     * Gets the host name that the given custom domain should point to.
+     * Returns null if no host name is stored for the domain and the server has no frontend origin configured.
+     * @param domain The custom domain.
+     */
+    private async _getExpectedHostName(
+        domain: CustomDomain
+    ): Promise<string | null> {
+        if (domain.expectedHostName) {
+            return domain.expectedHostName;
+        }
+
+        const meta = await this._config.getConfiguration(METADATA_KEY);
+        if (!meta?.frontendOrigin) {
+            return null;
+        }
+        return new URL(meta.frontendOrigin).hostname;
     }
 
     /**
@@ -1807,7 +1997,7 @@ export class RecordsController {
             this._config.getWebConfig(),
             this._config.getSubscriptionConfiguration(),
             this._config.getPrivoConfiguration(),
-            this._store.getVerifiedCustomDomainByName(hostname),
+            this._getVerifiedCustomDomain(hostname),
         ]);
 
         const webConfig = {
@@ -1845,9 +2035,7 @@ export class RecordsController {
         console.log(
             `[RecordsController] [getPlayerWebManifest] Attempting to get web manifest for hostname: ${hostname}`
         );
-        const customDomain = await this._store.getVerifiedCustomDomainByName(
-            hostname
-        );
+        const customDomain = await this._getVerifiedCustomDomain(hostname);
 
         if (customDomain?.studio.playerWebManifest) {
             console.log(
@@ -1882,10 +2070,26 @@ export class RecordsController {
     async getVerifiedCustomDomainByName(
         hostname: string
     ): Promise<Result<CustomDomainWithStudio | null, SimpleError>> {
-        const customDomain = await this._store.getVerifiedCustomDomainByName(
-            hostname
-        );
+        const customDomain = await this._getVerifiedCustomDomain(hostname);
         return success(customDomain);
+    }
+
+    /**
+     * Normalizes the given host name and finds the verified custom domain for it.
+     * Returns null if the host name is invalid or doesn't match a verified custom domain.
+     * @param hostname The host name.
+     */
+    private async _getVerifiedCustomDomain(
+        hostname: string
+    ): Promise<CustomDomainWithStudio | null> {
+        if (!hostname) {
+            return null;
+        }
+        const domainName = normalizeDomainName(hostname);
+        if (!domainName) {
+            return null;
+        }
+        return await this._store.getVerifiedCustomDomainByName(domainName);
     }
 
     @traced(TRACE_NAME)
@@ -2165,13 +2369,31 @@ export class RecordsController {
                 };
             }
 
+            // When a comId is provided, only users that belong to the comId
+            // (i.e. users whose loginStudioId is the comId's studio) can be found by address.
+            let loginStudioId: string | null = null;
+            if (request.comId) {
+                const comIdStudio = await this._store.getStudioByComId(
+                    request.comId
+                );
+                if (!comIdStudio) {
+                    return {
+                        success: false,
+                        errorCode: 'comId_not_found',
+                        errorMessage: 'The given comId was not found.',
+                    };
+                }
+                loginStudioId = comIdStudio.id;
+            }
+
             let addedUserId: string = null;
             if (request.addedUserId) {
                 addedUserId = request.addedUserId;
             } else if (request.addedEmail || request.addedPhoneNumber) {
                 const addedUser = await this._auth.findUserByAddress(
                     request.addedEmail ?? request.addedPhoneNumber,
-                    request.addedEmail ? 'email' : 'phone'
+                    request.addedEmail ? 'email' : 'phone',
+                    loginStudioId
                 );
 
                 if (addedUser) {
@@ -2196,7 +2418,11 @@ export class RecordsController {
                     const user = await this._auth.findUserByPrivoServiceId(
                         privoServiceId
                     );
-                    if (user) {
+                    if (
+                        user &&
+                        (!request.comId ||
+                            (user.loginStudioId ?? null) === loginStudioId)
+                    ) {
                         addedUserId = user.id;
                     }
                 }
@@ -2373,8 +2599,47 @@ export class RecordsController {
                 };
             }
 
+            const config = await this._config.getSubscriptionConfiguration();
+            const features = getComIdFeatures(
+                config,
+                existingStudio.subscriptionStatus,
+                existingStudio.subscriptionId,
+                existingStudio.subscriptionPeriodStartMs,
+                existingStudio.subscriptionPeriodEndMs
+            );
+            const autoApprove =
+                features.allowed && features.autoApprove === true;
+
+            if (autoApprove) {
+                if (!isValidAutoApprovedComId(request.requestedComId)) {
+                    return {
+                        success: false,
+                        errorCode: 'comId_invalid',
+                        errorMessage: `The given comID is invalid. ComIDs must be between ${MIN_AUTO_APPROVED_COM_ID_LENGTH} and ${MAX_AUTO_APPROVED_COM_ID_LENGTH} characters long, contain only lowercase letters, numbers, and hyphens, and must start and end with a letter or number.`,
+                    };
+                }
+
+                const requested = request.requestedComId.toLowerCase();
+                const reserved = config?.comIds?.reservedComIds ?? [];
+                if (reserved.some((r) => r.toLowerCase() === requested)) {
+                    return {
+                        success: false,
+                        errorCode: 'comId_reserved',
+                        errorMessage: 'The given comID is reserved.',
+                    };
+                }
+            }
+
             const id = uuid();
             const now = Date.now();
+
+            if (autoApprove) {
+                await this._store.updateStudio({
+                    ...existingStudio,
+                    comId: request.requestedComId,
+                });
+            }
+
             const comIdRequest: StudioComIdRequest = {
                 id,
                 userId: request.userId,
@@ -2394,11 +2659,21 @@ export class RecordsController {
                     recordName: null,
                     resourceId: comIdRequest.studioId,
                     request: comIdRequest,
+                    ...(autoApprove ? { autoApproved: true } : {}),
                 });
+            }
+
+            if (autoApprove) {
+                return {
+                    success: true,
+                    status: 'approved',
+                    comId: request.requestedComId,
+                };
             }
 
             return {
                 success: true,
+                status: 'pending',
             };
         } catch (err) {
             const span = trace.getActiveSpan();
@@ -2872,6 +3147,13 @@ export interface AddStudioMemberRequest {
      * The role that the added user should have in the studio.
      */
     role: StudioAssignmentRole;
+
+    /**
+     * The comId that the added user should be looked up in.
+     * If provided, then email/phone (and privo) lookups will only find users that belong to the given comId.
+     * If omitted, then only users that belong to the primary instance will be found by email/phone.
+     */
+    comId?: string | null;
 }
 
 export type AddStudioMemberResult =
@@ -2890,7 +3172,8 @@ export interface AddStudioMemberFailure {
         | ServerError
         | 'studio_not_found'
         | 'unacceptable_request'
-        | 'user_not_found';
+        | 'user_not_found'
+        | 'comId_not_found';
     errorMessage: string;
 }
 
@@ -3154,6 +3437,20 @@ export type ComIdRequestResult = ComIdRequestSuccess | ComIdRequestFailure;
 
 export interface ComIdRequestSuccess {
     success: true;
+
+    /**
+     * The status of the request.
+     *
+     * - "approved" means that the comID was automatically approved and has been assigned to the studio.
+     * - "pending" means that the request has been saved and needs to be approved manually.
+     */
+    status: 'approved' | 'pending';
+
+    /**
+     * The comID that was assigned to the studio.
+     * Only set when the request was approved.
+     */
+    comId?: string;
 }
 
 export interface ComIdRequestFailure {
@@ -3161,9 +3458,38 @@ export interface ComIdRequestFailure {
     errorCode:
         | 'studio_not_found'
         | 'comId_already_taken'
+        | 'comId_invalid'
+        | 'comId_reserved'
         | 'not_authorized'
         | ServerError;
     errorMessage: string;
+}
+
+/**
+ * The minimum length that a comID needs to be in order to be automatically approved.
+ */
+export const MIN_AUTO_APPROVED_COM_ID_LENGTH = 3;
+
+/**
+ * The maximum length that a comID can be in order to be automatically approved.
+ */
+export const MAX_AUTO_APPROVED_COM_ID_LENGTH = 63;
+
+const AUTO_APPROVED_COM_ID_REGEX = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/**
+ * Determines whether the given comID is valid for automatic approval.
+ * That is, it is between 3 and 63 characters long, only contains lowercase letters, numbers, and hyphens,
+ * and starts and ends with a letter or number.
+ * @param comId The comID to check.
+ */
+export function isValidAutoApprovedComId(comId: string): boolean {
+    return (
+        typeof comId === 'string' &&
+        comId.length >= MIN_AUTO_APPROVED_COM_ID_LENGTH &&
+        comId.length <= MAX_AUTO_APPROVED_COM_ID_LENGTH &&
+        AUTO_APPROVED_COM_ID_REGEX.test(comId)
+    );
 }
 
 export interface AddCustomDomainRequest {
@@ -3238,6 +3564,40 @@ export interface ListCustomDomainsRequest {
      */
     studioId: string;
 }
+
+export interface ReverifyCustomDomainsRequest {
+    /**
+     * The number of checks in a row that a domain has to fail before it is marked as unverified.
+     * Defaults to DEFAULT_MAX_CONSECUTIVE_DOMAIN_CHECK_FAILURES.
+     */
+    maxConsecutiveFailures?: number;
+
+    /**
+     * The number of domains that should be loaded from the store at a time.
+     * Defaults to 100.
+     */
+    batchSize?: number;
+}
+
+export type ReverifyCustomDomainsResult = Result<
+    {
+        /**
+         * The number of domains that were checked.
+         */
+        checked: number;
+
+        /**
+         * The number of domains that failed their check.
+         */
+        failed: number;
+
+        /**
+         * The IDs of the domains that were marked as unverified.
+         */
+        unverifiedDomainIds: string[];
+    },
+    SimpleError
+>;
 
 export type ListCustomDomainsResult = Result<
     {
