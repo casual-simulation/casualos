@@ -28639,6 +28639,84 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
             ]);
         });
 
+        it('should only find users by email in the given comId', async () => {
+            await store.addStudio({
+                id: 'comIdStudio',
+                displayName: 'comId studio',
+                comId: 'myComId',
+            });
+            await store.saveUser({
+                id: 'comIdUser2',
+                email: 'test2@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                loginStudioId: 'comIdStudio',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/studios/members',
+                    JSON.stringify({
+                        studioId,
+                        addedEmail: 'test2@example.com',
+                        role: 'member',
+                        comId: 'myComId',
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const list = await store.listStudioAssignments(studioId, {
+                userId: 'comIdUser2',
+            });
+            expect(list.map((a) => a.userId)).toEqual(['comIdUser2']);
+
+            const otherList = await store.listStudioAssignments(studioId, {
+                userId: 'userId2',
+            });
+            expect(otherList).toEqual([]);
+        });
+
+        it('should return user_not_found if the email does not exist in the given comId', async () => {
+            await store.addStudio({
+                id: 'comIdStudio',
+                displayName: 'comId studio',
+                comId: 'myComId',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/studios/members',
+                    JSON.stringify({
+                        studioId,
+                        addedEmail: 'test2@example.com',
+                        role: 'member',
+                        comId: 'myComId',
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
         it('should be able to add members by phone number', async () => {
             const result = await server.handleHttpRequest(
                 httpPost(

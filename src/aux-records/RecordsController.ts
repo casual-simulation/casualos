@@ -2189,13 +2189,31 @@ export class RecordsController {
                 };
             }
 
+            // When a comId is provided, only users that belong to the comId
+            // (i.e. users whose loginStudioId is the comId's studio) can be found by address.
+            let loginStudioId: string | null = null;
+            if (request.comId) {
+                const comIdStudio = await this._store.getStudioByComId(
+                    request.comId
+                );
+                if (!comIdStudio) {
+                    return {
+                        success: false,
+                        errorCode: 'comId_not_found',
+                        errorMessage: 'The given comId was not found.',
+                    };
+                }
+                loginStudioId = comIdStudio.id;
+            }
+
             let addedUserId: string = null;
             if (request.addedUserId) {
                 addedUserId = request.addedUserId;
             } else if (request.addedEmail || request.addedPhoneNumber) {
                 const addedUser = await this._auth.findUserByAddress(
                     request.addedEmail ?? request.addedPhoneNumber,
-                    request.addedEmail ? 'email' : 'phone'
+                    request.addedEmail ? 'email' : 'phone',
+                    loginStudioId
                 );
 
                 if (addedUser) {
@@ -2220,7 +2238,11 @@ export class RecordsController {
                     const user = await this._auth.findUserByPrivoServiceId(
                         privoServiceId
                     );
-                    if (user) {
+                    if (
+                        user &&
+                        (!request.comId ||
+                            (user.loginStudioId ?? null) === loginStudioId)
+                    ) {
                         addedUserId = user.id;
                     }
                 }
@@ -2896,6 +2918,13 @@ export interface AddStudioMemberRequest {
      * The role that the added user should have in the studio.
      */
     role: StudioAssignmentRole;
+
+    /**
+     * The comId that the added user should be looked up in.
+     * If provided, then email/phone (and privo) lookups will only find users that belong to the given comId.
+     * If omitted, then only users that belong to the primary instance will be found by email/phone.
+     */
+    comId?: string | null;
 }
 
 export type AddStudioMemberResult =
@@ -2914,7 +2943,8 @@ export interface AddStudioMemberFailure {
         | ServerError
         | 'studio_not_found'
         | 'unacceptable_request'
-        | 'user_not_found';
+        | 'user_not_found'
+        | 'comId_not_found';
     errorMessage: string;
 }
 

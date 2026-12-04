@@ -826,6 +826,7 @@ export default class AuthStudio extends Vue {
             const request: RecordsClientInputs['addStudioMember'] = {
                 studioId: this.studioId,
                 role: this.addMemberRole as StudioAssignmentRole,
+                comId: authManager.getComId() ?? undefined,
             };
             const isEmail = this.addMemberEmail.includes('@');
             if (this.usePrivoLogin && !isEmail) {
