@@ -422,6 +422,13 @@ export default class AuthStudio extends Vue {
         }
     }
 
+    formatDomainLastChecked(domain: ListedCustomDomain): string {
+        if (!domain.lastCheckedAtMs) {
+            return 'Never';
+        }
+        return new Date(domain.lastCheckedAtMs).toLocaleString();
+    }
+
     async verifyDomain(domain: ListedCustomDomain) {
         try {
             this.verifyingDomain = domain.id;
@@ -827,6 +834,7 @@ export default class AuthStudio extends Vue {
             const request: RecordsClientInputs['addStudioMember'] = {
                 studioId: this.studioId,
                 role: this.addMemberRole as StudioAssignmentRole,
+                comId: authManager.getComId() ?? undefined,
             };
             const isEmail = this.addMemberEmail.includes('@');
             if (this.usePrivoLogin && !isEmail) {
