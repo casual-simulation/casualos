@@ -2,7 +2,7 @@
 
 ## V4.2.8
 
-#### Date: TBD
+#### Date: 12/4/2026
 
 ### :rocket: Features
 
