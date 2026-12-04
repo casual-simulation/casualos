@@ -6162,6 +6162,16 @@ export class RecordsServer {
                             z.literal('admin'),
                             z.literal('member'),
                         ]),
+                        comId: z
+                            .string({
+                                error: (issue) =>
+                                    issue.input === undefined
+                                        ? 'comId is required.'
+                                        : 'comId must be a string.',
+                            })
+                            .nonempty('comId must not be empty')
+                            .optional()
+                            .nullable(),
                     })
                 )
                 .handler(
@@ -6173,6 +6183,7 @@ export class RecordsServer {
                             addedPhoneNumber,
                             addedDisplayName,
                             role,
+                            comId,
                         },
                         context
                     ) => {
@@ -6196,6 +6207,7 @@ export class RecordsServer {
                             addedEmail,
                             addedPhoneNumber,
                             addedDisplayName,
+                            comId,
                         });
                         return result;
                     }

@@ -110,6 +110,11 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "comId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
           "role": Object {
             "options": Array [
               Object {
@@ -13060,6 +13065,11 @@ Object {
             "type": "string",
           },
           "addedUserId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
+          "comId": Object {
             "nullable": true,
             "optional": true,
             "type": "string",

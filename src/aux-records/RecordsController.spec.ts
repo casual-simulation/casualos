@@ -4192,6 +4192,166 @@ describe('RecordsController', () => {
             ]);
         });
 
+        describe('comId', () => {
+            beforeEach(async () => {
+                await store.addStudio({
+                    id: 'comIdStudio',
+                    displayName: 'comId studio',
+                    comId: 'myComId',
+                });
+
+                // Same email as userId2, but belongs to the comId
+                await store.saveNewUser({
+                    id: 'comIdUser2',
+                    name: 'comId user 2',
+                    email: 'test2@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    loginStudioId: 'comIdStudio',
+                });
+
+                await store.saveNewUser({
+                    id: 'comIdUser4',
+                    name: 'comId user 4',
+                    email: 'test4@example.com',
+                    phoneNumber: '777',
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    loginStudioId: 'comIdStudio',
+                });
+            });
+
+            it('should only find users by email that belong to the given comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test2@example.com',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'comIdUser2' }
+                );
+                expect(assignments.map((a) => a.userId)).toEqual([
+                    'comIdUser2',
+                ]);
+
+                const otherAssignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'userId2' }
+                );
+                expect(otherAssignments).toEqual([]);
+            });
+
+            it('should only find users by phone number that belong to the given comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedPhoneNumber: '777',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'comIdUser4' }
+                );
+                expect(assignments.map((a) => a.userId)).toEqual([
+                    'comIdUser4',
+                ]);
+            });
+
+            it('should return user_not_found if the email does not exist in the comId', async () => {
+                await store.saveNewUser({
+                    id: 'userId5',
+                    name: 'test user 5',
+                    email: 'test5@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test5@example.com',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'userId5' }
+                );
+                expect(assignments).toEqual([]);
+            });
+
+            it('should not find comId users by email when no comId is given', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test4@example.com',
+                    role: 'member',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                });
+            });
+
+            it('should return comId_not_found if the comId does not exist', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test2@example.com',
+                    role: 'member',
+                    comId: 'missing',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'comId_not_found',
+                    errorMessage: 'The given comId was not found.',
+                });
+            });
+
+            it('should check authorization before looking up the comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId2',
+                    addedEmail: 'test4@example.com',
+                    role: 'member',
+                    comId: 'missing',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                });
+            });
+        });
+
         describe('privo', () => {
             let privo: PrivoClientInterface;
             let privoMock: jest.MockedObject<PrivoClientInterface>;

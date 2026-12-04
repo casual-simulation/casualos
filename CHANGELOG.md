@@ -83,6 +83,11 @@
 -   Added the `strictCustomDomain` option to `requestLogin` ([#908](https://github.com/casual-simulation/casualos/issues/908)).
     -   When `true`, a login whose `customDomain` is not a verified custom domain fails with `not_found` and creates no user, instead of falling back to `loginStudioId` or the global user pool.
     -   Defaults to `false`, because the auth site sends the referrer's hostname as `customDomain`, which usually isn't a custom domain.
+-   Added the `comId` option to `addStudioMember` (`POST /api/v2/studios/members`).
+    -   When provided, adding a member by email or phone number (or Privo lookup) only finds users that belong to the given comID. If no user with that address exists in the comID, then `user_not_found` is returned.
+    -   When omitted, only users that belong to the primary instance are found by email or phone number.
+    -   Returns `comId_not_found` if the given comID does not exist.
+    -   The auth site now sends the comID it is being accessed with when adding studio members.
 
 ### :bug: Bug Fixes
 
