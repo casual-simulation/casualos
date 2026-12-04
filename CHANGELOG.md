@@ -89,6 +89,11 @@
     -   Configure the job with `serverConfig.jobs.customDomains`. Set `jobs.customDomains.reverify` to `null` to disable it, or set `jobs.customDomains.reverify.jobTemplate.data.maxConsecutiveFailures` to change the number of failed checks allowed.
     -   `listCustomDomains` now returns `lastCheckedAtMs` and `consecutiveFailedChecks` for each domain, and the Custom Domains dialog shows when each domain was last checked and whether its checks are failing.
     -   Added the `lastCheckedAt` and `consecutiveFailedChecks` columns to the `CustomDomain` table.
+-   Added the `comId` option to `addStudioMember` (`POST /api/v2/studios/members`).
+    -   When provided, adding a member by email or phone number (or Privo lookup) only finds users that belong to the given comID. If no user with that address exists in the comID, then `user_not_found` is returned.
+    -   When omitted, only users that belong to the primary instance are found by email or phone number.
+    -   Returns `comId_not_found` if the given comID does not exist.
+    -   The auth site now sends the comID it is being accessed with when adding studio members.
 
 ### :bug: Bug Fixes
 
