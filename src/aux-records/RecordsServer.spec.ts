@@ -30120,6 +30120,124 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         });
     });
 
+    describe('GET /api/v2/domains', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+                comId: 'domainComId',
+                logoUrl: 'https://example.com/logo.png',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it('should return the studio and comId for a verified custom domain from any origin', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=CustomDomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it.each([['unverified.com'], ['missing.com']])(
+            'should return not_found for %s',
+            async (hostname) => {
+                const result = await server.handleHttpRequest(
+                    httpGet(`/api/v2/domains?hostname=${hostname}`, apiHeaders)
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 404,
+                    body: {
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage: 'The custom domain was not found.',
+                    },
+                    headers: apiCorsHeaders,
+                });
+            }
+        );
+    });
+
+    describe('GET /api/v2/domains/tls-allowed', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+        });
+
+        it.each([
+            ['customdomain.com'],
+            ['account-origin.com'],
+            ['api-origin.com'],
+        ])('should return 200 for %s', async (domain) => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=${domain}`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: {},
+            });
+        });
+
+        it('should return 404 for unknown domains', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=unknown.com`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'not_found',
+                    errorMessage:
+                        'TLS certificates are not allowed for the domain.',
+                },
+                headers: {},
+            });
+        });
+    });
+
     describe('GET /api/v2/site.webmanifest', () => {
         beforeEach(async () => {
             store.playerWebManifest = WEB_MANIFEST_SCHEMA.parse({

@@ -7655,6 +7655,195 @@ describe('RecordsController', () => {
         });
     });
 
+    describe('getCustomDomainInfo()', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+                comId: 'comId1',
+                logoUrl: 'https://example.com/logo.png',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'studioId',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'studioId',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it.each([['customdomain.com'], ['CustomDomain.COM.']])(
+            'should return the info for the verified custom domain %s',
+            async (hostname) => {
+                const result = await manager.getCustomDomainInfo(hostname);
+                expect(result).toEqual(
+                    success({
+                        domainName: 'customdomain.com',
+                        studioId: 'studioId',
+                        comId: 'comId1',
+                        displayName: 'Test Studio',
+                        logoUrl: 'https://example.com/logo.png',
+                    })
+                );
+            }
+        );
+
+        it.each([['unverified.com'], ['missing.com'], ['https://x.com']])(
+            'should return not_found for %s',
+            async (hostname) => {
+                const result = await manager.getCustomDomainInfo(hostname);
+                expect(result).toEqual(
+                    failure({
+                        errorCode: 'not_found',
+                        errorMessage: 'The custom domain was not found.',
+                    })
+                );
+            }
+        );
+    });
+
+    describe('isTlsCertificateAllowed()', () => {
+        const notAllowed = failure({
+            errorCode: 'not_found',
+            errorMessage: 'TLS certificates are not allowed for the domain.',
+        });
+
+        beforeEach(async () => {
+            store.subscriptionConfiguration = createTestSubConfiguration(
+                (config) =>
+                    config
+                        .addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('comIdTier')
+                                .withAllDefaultFeatures()
+                                .withComId()
+                        )
+                        .addSubscription('sub2', (sub) =>
+                            sub.withTier('basicTier').withAllDefaultFeatures()
+                        )
+            );
+
+            await store.setConfiguration(METADATA_KEY, {
+                apiOrigin: 'https://api.example.com',
+                frontendOrigin: 'https://frontend.example.com',
+            });
+
+            await store.addStudio({
+                id: 'studio1',
+                displayName: 'Studio 1',
+                subscriptionId: 'sub1',
+                subscriptionStatus: 'active',
+            });
+            await store.addStudio({
+                id: 'studio2',
+                displayName: 'Studio 2',
+                subscriptionId: 'sub2',
+                subscriptionStatus: 'active',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'verified.com',
+                studioId: 'studio2',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'pending.com',
+                studioId: 'studio1',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-3',
+                domainName: 'pending-no-features.com',
+                studioId: 'studio2',
+                verificationKey: 'key-3',
+                verified: null,
+            });
+        });
+
+        it.each([['verified.com'], ['Verified.COM.']])(
+            'should allow verified custom domains (%s)',
+            async (domain) => {
+                const result = await manager.isTlsCertificateAllowed({
+                    domain,
+                });
+                expect(result).toEqual(success());
+            }
+        );
+
+        it('should allow custom domains that are waiting for verification', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending.com',
+            });
+            expect(result).toEqual(success());
+        });
+
+        it('should not allow pending custom domains if the studio does not have comId features', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending-no-features.com',
+            });
+            expect(result).toEqual(notAllowed);
+        });
+
+        it('should not allow pending custom domains if custom domains are not supported', async () => {
+            manager = new RecordsController({
+                store,
+                auth: store,
+                metrics: store,
+                config: store,
+                messenger: store,
+                privo: null,
+                domainNameValidator: null,
+            });
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending.com',
+            });
+            expect(result).toEqual(notAllowed);
+        });
+
+        it.each([['frontend.example.com'], ['api.example.com']])(
+            'should allow the configured origin host name %s',
+            async (domain) => {
+                const result = await manager.isTlsCertificateAllowed({
+                    domain,
+                });
+                expect(result).toEqual(success());
+            }
+        );
+
+        it('should allow first-party host names', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'account.example.com',
+                firstPartyHostnames: ['account.example.com', 'other.com'],
+            });
+            expect(result).toEqual(success());
+        });
+
+        it.each([
+            ['unknown.com'],
+            ['sub.verified.com'],
+            ['https://verified.com'],
+            ['127.0.0.1'],
+            [''],
+        ])('should not allow %s', async (domain) => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain,
+            });
+            expect(result).toEqual(notAllowed);
+        });
+    });
+
     describe('getPlayerWebManifest()', () => {
         const studioId = 'studioId';
 

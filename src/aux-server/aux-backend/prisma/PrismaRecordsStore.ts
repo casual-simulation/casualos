@@ -157,6 +157,27 @@ export class PrismaRecordsStore implements RecordsStore {
         };
     }
 
+    async listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        if (!domainName) {
+            return [];
+        }
+        const domains = await this._client.customDomain.findMany({
+            where: {
+                domainName,
+            },
+            include: {
+                studio: true,
+            },
+        });
+
+        return domains.map((domain) => ({
+            ...this._convertToCustomDomain(domain),
+            studio: this._convertToStudio(domain.studio),
+        }));
+    }
+
     async listVerifiedCustomDomains(
         afterId: string | null,
         limit: number

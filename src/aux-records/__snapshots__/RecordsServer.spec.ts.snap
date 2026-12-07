@@ -1758,6 +1758,22 @@ Object {
     Object {
       "http": Object {
         "method": "GET",
+        "path": "/api/v2/domains",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "hostname": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "getCustomDomain",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
         "path": "/api/v2/records/data",
       },
       "inputs": Object {
@@ -3790,6 +3806,22 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
+        "path": "/api/v2/domains/tls-allowed",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "domain": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "isTlsCertificateAllowed",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -14747,6 +14779,22 @@ Object {
     Object {
       "http": Object {
         "method": "GET",
+        "path": "/api/v2/domains",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "hostname": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "getCustomDomain",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
         "path": "/api/v2/records/data",
       },
       "inputs": Object {
@@ -16779,6 +16827,22 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
+        "path": "/api/v2/domains/tls-allowed",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "domain": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "isTlsCertificateAllowed",
+      "origins": true,
     },
     Object {
       "http": Object {
