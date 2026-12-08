@@ -21,6 +21,7 @@ import {
     RecordsServer,
     validateOrigin,
     getSessionKey,
+    INVALID_ORIGIN_RESULT,
 } from './RecordsServer';
 import type {
     GenericHttpHeaders,
@@ -36922,6 +36923,134 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         });
 
         describe('http', () => {
+            describe('custom domains', () => {
+                const customOrigin = 'https://bible.church.org';
+
+                beforeEach(async () => {
+                    await store.addStudio({
+                        id: 'studio1',
+                        displayName: 'Studio 1',
+                        comId: 'comId1',
+                    });
+                    await store.saveCustomDomain({
+                        id: 'customDomain1',
+                        studioId: 'studio1',
+                        domainName: 'bible.church.org',
+                        verificationKey: 'verificationKey',
+                        verified: true,
+                    });
+                });
+
+                function loginRequest(headers: GenericHttpHeaders) {
+                    return messageEvent(1, {
+                        type: 'http_request',
+                        id: 1,
+                        request: httpPost(
+                            `/api/v2/login`,
+                            JSON.stringify({
+                                address: 'custom@example.com',
+                                addressType: 'email',
+                            }),
+                            headers
+                        ),
+                    });
+                }
+
+                function getResponse() {
+                    const message = getWebsocketHttpResponse(
+                        websocketMessenger,
+                        connectionId,
+                        1
+                    );
+                    return {
+                        statusCode: message.response.statusCode,
+                        body: JSON.parse(message.response.body as string),
+                    };
+                }
+
+                it('should allow login procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({}),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    const response = getResponse();
+                    expect(response).toEqual({
+                        statusCode: 200,
+                        body: expect.objectContaining({ success: true }),
+                    });
+
+                    const user = await store.findUser(response.body.userId);
+                    expect(user?.loginStudioId).toBe('studio1');
+                });
+
+                it('should not allow other account procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            messageEvent(1, {
+                                type: 'http_request',
+                                id: 1,
+                                request: httpPost(
+                                    `/api/v2/email/valid`,
+                                    JSON.stringify({
+                                        email: 'custom@example.com',
+                                    }),
+                                    {}
+                                ),
+                            }),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should use the origin of the connection instead of the origin header in the message', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({ origin: customOrigin }),
+                            undefined,
+                            'https://unknown.example.com'
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should ignore the host header in the message when the connection has no origin', async () => {
+                    await server.handleWebsocketRequest({
+                        ...wsMessage(
+                            connectionId,
+                            loginRequest({ host: 'bible.church.org' })
+                        ),
+                        origin: undefined,
+                    });
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                    expect(
+                        store.users.filter(
+                            (u) => u.email === 'custom@example.com'
+                        )
+                    ).toEqual([]);
+                });
+            });
+
             it('should send an HTTP request and return the response', async () => {
                 await server.handleWebsocketRequest(
                     wsMessage(
