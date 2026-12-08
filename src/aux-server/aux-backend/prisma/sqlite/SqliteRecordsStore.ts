@@ -159,6 +159,27 @@ export class SqliteRecordsStore implements RecordsStore {
         };
     }
 
+    async listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        if (!domainName) {
+            return [];
+        }
+        const domains = await this._client.customDomain.findMany({
+            where: {
+                domainName,
+            },
+            include: {
+                studio: true,
+            },
+        });
+
+        return domains.map((domain) => ({
+            ...this._convertToCustomDomain(domain),
+            studio: this._convertToStudio(domain.studio),
+        }));
+    }
+
     async listVerifiedCustomDomains(
         afterId: string | null,
         limit: number
@@ -744,6 +765,7 @@ export class SqliteRecordsStore implements RecordsStore {
                         email: true,
                         phoneNumber: true,
                         privoServiceId: true,
+                        privo2ServiceId: true,
                     },
                 },
                 role: true,
@@ -775,6 +797,7 @@ export class SqliteRecordsStore implements RecordsStore {
                     email: a.user.email,
                     phoneNumber: a.user.phoneNumber,
                     privoServiceId: a.user.privoServiceId,
+                    privo2ServiceId: a.user.privo2ServiceId,
                 },
             };
 

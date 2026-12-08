@@ -1306,6 +1306,16 @@ export class RecordsServer {
                     return result;
                 }),
 
+            requestPrivo2CredentialSetup: procedure()
+                .origins('account')
+                .http('POST', '/api/v2/privo2/credentials')
+                .inputs(z.object({}))
+                .handler(async (_, context) => {
+                    return this._auth.requestPrivo2CredentialSetup(
+                        context.sessionKey
+                    );
+                }),
+
             listOpenIDProviders: procedure()
                 .origins('account')
                 .http('GET', '/api/v2/login/openid/list')
@@ -6005,6 +6015,37 @@ export class RecordsServer {
                     return genericResult(result);
                 }),
 
+            getCustomDomain: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains')
+                .inputs(
+                    z.object({
+                        hostname: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ hostname }) => {
+                    const result = await this._records.getCustomDomainInfo(
+                        hostname
+                    );
+                    return genericResult(result);
+                }),
+
+            isTlsCertificateAllowed: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains/tls-allowed')
+                .inputs(
+                    z.object({
+                        domain: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ domain }) => {
+                    const result = await this._records.isTlsCertificateAllowed({
+                        domain,
+                        firstPartyHostnames: this._getFirstPartyHostnames(),
+                    });
+                    return genericResult(result);
+                }),
+
             requestStudioComId: procedure()
                 .origins('account')
                 .http('POST', '/api/v2/studios/requestComId')
@@ -8030,6 +8071,37 @@ export class RecordsServer {
 
         this.addRoute({
             method: 'POST',
+            path: '/api/v2/privo2/webhook',
+            name: 'privo2Webhook',
+            allowedOrigins: true,
+            handler: async (request) => {
+                let body: unknown;
+                try {
+                    const raw =
+                        typeof request.body === 'string'
+                            ? request.body
+                            : ArrayBuffer.isView(request.body)
+                            ? new TextDecoder().decode(request.body)
+                            : '';
+                    body = JSON.parse(raw);
+                } catch {
+                    return returnResult({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage: 'Invalid JSON.',
+                    });
+                }
+                return returnResult(
+                    await this._auth.handlePrivo2Webhook(
+                        request.headers['x-privo2-key'],
+                        body
+                    )
+                );
+            },
+        });
+
+        this.addRoute({
+            method: 'POST',
             path: '/api/stripeWebhook',
             name: 'stripeWebhook',
             allowedOrigins: true,
@@ -8350,6 +8422,26 @@ export class RecordsServer {
     }
 
     /**
+     * Gets the host names of the origins that this server is configured to accept requests from.
+     */
+    private _getFirstPartyHostnames(): string[] {
+        const hostnames = new Set<string>();
+        for (let origins of [
+            this._allowedAccountOrigins,
+            this._allowedApiOrigins,
+        ]) {
+            for (let origin of origins ?? []) {
+                try {
+                    hostnames.add(new URL(origin).hostname);
+                } catch (err) {
+                    // Ignore origins that are not valid URLs.
+                }
+            }
+        }
+        return [...hostnames];
+    }
+
+    /**
      * Gets the ID of the studio whose verified custom domain the given request was sent from.
      * Returns null if the request was sent from one of the configured account origins, or not from a verified custom domain.
      * @param context The context of the request.
@@ -8390,7 +8482,8 @@ export class RecordsServer {
                 skipRateLimitCheck = true;
             } else if (
                 request.method == 'POST' &&
-                request.path === '/api/stripeWebhook'
+                (request.path === '/api/stripeWebhook' ||
+                    request.path === '/api/v2/privo2/webhook')
             ) {
                 skipRateLimitCheck = true;
             }
@@ -8916,12 +9009,24 @@ export class RecordsServer {
                 data as RequestMissingPermissionResponseMessage
             );
         } else if (data.type === 'http_request') {
+            // HTTP requests sent over a websocket get the same origin checks as normal HTTP requests,
+            // including the rules for verified custom domains.
+            // The origin always comes from the websocket connection (which the browser sets),
+            // never from the headers that the client sent in the message.
+            // The client's host header is also dropped, since it would otherwise be used to find the custom domain
+            // (and therefore the studio) that the request came from when the connection has no origin.
             let headers: GenericHttpHeaders = {};
 
             for (let key in data.request.headers) {
-                headers[key.toLowerCase()] = data.request.headers[key];
+                const name = key.toLowerCase();
+                if (name === 'host' || name === 'origin') {
+                    continue;
+                }
+                headers[name] = data.request.headers[key];
             }
-            headers.origin = request.origin;
+            if (request.origin) {
+                headers.origin = request.origin;
+            }
 
             const httpRequest: GenericHttpRequest = {
                 path: data.request.path,

@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { Privo2ClientInterface } from './Privo2Client';
 import type {
     ListedRecord,
     ListedStudioAssignment,
@@ -120,6 +121,7 @@ export interface RecordsControllerConfig {
     config: ConfigurationStore;
     messenger: SystemNotificationMessenger | null;
     privo: PrivoClientInterface | null;
+    privo2?: Privo2ClientInterface | null;
     domainNameValidator: DomainNameValidator | null;
 }
 
@@ -133,6 +135,7 @@ export class RecordsController {
     private _config: ConfigurationStore;
     private _messenger: SystemNotificationMessenger | null;
     private _privo: PrivoClientInterface | null;
+    private _privo2: Privo2ClientInterface | null;
     private _domainNameValidator: DomainNameValidator | null;
 
     constructor(config: RecordsControllerConfig) {
@@ -142,6 +145,7 @@ export class RecordsController {
         this._config = config.config;
         this._messenger = config.messenger;
         this._privo = config.privo;
+        this._privo2 = config.privo2;
         this._domainNameValidator = config.domainNameValidator;
     }
 
@@ -2075,6 +2079,121 @@ export class RecordsController {
     }
 
     /**
+     * Gets the public information for the verified custom domain with the given host name.
+     * Meant to be used by apps that use CasualOS as a backend and need to know which studio/comId a host name belongs to.
+     *
+     * Returns a not_found error if the host name is invalid, unknown or not verified.
+     * The error does not say whether an unverified custom domain with the name exists.
+     *
+     * @param hostname The host name of the custom domain.
+     */
+    @traced(TRACE_NAME)
+    async getCustomDomainInfo(
+        hostname: string
+    ): Promise<Result<CustomDomainInfo, SimpleError>> {
+        const customDomain = await this._getVerifiedCustomDomain(hostname);
+        if (!customDomain) {
+            return failure({
+                errorCode: 'not_found',
+                errorMessage: 'The custom domain was not found.',
+            });
+        }
+
+        return success({
+            domainName: customDomain.domainName,
+            studioId: customDomain.studioId,
+            comId: customDomain.studio.comId ?? null,
+            displayName: customDomain.studio.displayName ?? null,
+            logoUrl: customDomain.studio.logoUrl ?? null,
+        });
+    }
+
+    /**
+     * Determines whether a TLS certificate may be issued for the given domain.
+     * Meant to back the "ask" endpoint of on-demand TLS in reverse proxies like Caddy.
+     *
+     * Certificates are allowed for:
+     * - The given first-party host names and the host names of the configured frontend, API and websocket origins.
+     * - Verified custom domains.
+     * - Custom domains that have been added but are still waiting for verification, as long as the studio that added them still has comId features.
+     *   This lets setups that route traffic to this server serve HTTPS before verification completes.
+     *
+     * Returns a not_found error for every other domain.
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async isTlsCertificateAllowed(
+        request: TlsCertificateAllowedRequest
+    ): Promise<Result<void, SimpleError>> {
+        const notAllowed = failure({
+            errorCode: 'not_found' as const,
+            errorMessage: 'TLS certificates are not allowed for the domain.',
+        });
+
+        const domainName = request.domain
+            ? normalizeDomainName(request.domain)
+            : null;
+        if (!domainName) {
+            return notAllowed;
+        }
+
+        for (let hostname of request.firstPartyHostnames ?? []) {
+            if (normalizeDomainName(hostname) === domainName) {
+                return success();
+            }
+        }
+
+        const meta = await this._config.getConfiguration(METADATA_KEY);
+        for (let origin of [
+            meta?.frontendOrigin,
+            meta?.apiOrigin,
+            meta?.websocketOrigin,
+        ]) {
+            if (!origin) {
+                continue;
+            }
+            try {
+                const hostname = new URL(origin).hostname;
+                if (normalizeDomainName(hostname) === domainName) {
+                    return success();
+                }
+            } catch (err) {
+                // Ignore invalid origins.
+            }
+        }
+
+        const domains = await this._store.listCustomDomainsByName(domainName);
+        if (domains.length <= 0) {
+            return notAllowed;
+        }
+
+        if (domains.some((d) => d.verified === true)) {
+            return success();
+        }
+
+        if (!this._domainNameValidator) {
+            return notAllowed;
+        }
+
+        const config = await this._config.getSubscriptionConfiguration();
+        for (let domain of domains) {
+            const features = getComIdFeatures(
+                config,
+                domain.studio.subscriptionStatus,
+                domain.studio.subscriptionId,
+                domain.studio.subscriptionPeriodStartMs,
+                domain.studio.subscriptionPeriodEndMs
+            );
+            if (features.allowed) {
+                return success();
+            }
+        }
+
+        return notAllowed;
+    }
+
+    /**
      * Normalizes the given host name and finds the verified custom domain for it.
      * Returns null if the host name is invalid or doesn't match a verified custom domain.
      * @param hostname The host name.
@@ -2256,6 +2375,24 @@ export class RecordsController {
 
             const resultMembers: ListedStudioMember[] = await Promise.all(
                 members.map(async (m) => {
+                    if (m.user.privo2ServiceId && this._privo2) {
+                        const account = await this._privo2.getAccount(
+                            m.user.privo2ServiceId
+                        );
+                        return {
+                            studioId: m.studioId,
+                            userId: m.userId,
+                            isPrimaryContact: m.isPrimaryContact,
+                            role: m.role,
+                            user: {
+                                id: m.user.id,
+                                name: account.given_name,
+                                displayName:
+                                    account.preferred_username ??
+                                    account.display_name,
+                            },
+                        };
+                    }
                     if (this._privo && m.user.privoServiceId) {
                         const result = await this._privo.getUserInfo(
                             m.user.privoServiceId
@@ -2426,6 +2563,27 @@ export class RecordsController {
                         addedUserId = user.id;
                     }
                 }
+            }
+
+            if (
+                !addedUserId &&
+                this._privo2 &&
+                (request.addedEmail || request.addedPhoneNumber) &&
+                (await this._privo2.getConfiguration())
+            ) {
+                const account = await (
+                    await this._privo2.getClient()
+                ).lookupAccount({
+                    email: request.addedEmail || undefined,
+                    phone_number: request.addedPhoneNumber || undefined,
+                });
+                if (account)
+                    addedUserId =
+                        (
+                            await this._auth.findUserByPrivo2ServiceId(
+                                account.sub
+                            )
+                        )?.id ?? null;
             }
 
             if (!addedUserId) {
@@ -3615,4 +3773,48 @@ export interface SetConfigurationValueRequest {
     userRole: UserRole | null;
     key: ConfigurationKey;
     value: ConfigurationInput<ConfigurationKey>;
+}
+
+/**
+ * The public information about a verified custom domain.
+ */
+export interface CustomDomainInfo {
+    /**
+     * The normalized name of the custom domain.
+     */
+    domainName: string;
+
+    /**
+     * The ID of the studio that owns the custom domain.
+     */
+    studioId: string;
+
+    /**
+     * The comId of the studio that owns the custom domain.
+     * Null if the studio does not have a comId.
+     */
+    comId: string | null;
+
+    /**
+     * The display name of the studio that owns the custom domain.
+     */
+    displayName: string | null;
+
+    /**
+     * The URL of the logo of the studio that owns the custom domain.
+     */
+    logoUrl: string | null;
+}
+
+export interface TlsCertificateAllowedRequest {
+    /**
+     * The domain that a TLS certificate is being requested for.
+     */
+    domain: string;
+
+    /**
+     * The host names that this server serves directly (e.g. the host names of the allowed origins).
+     * Certificates are always allowed for these host names.
+     */
+    firstPartyHostnames?: Iterable<string>;
 }

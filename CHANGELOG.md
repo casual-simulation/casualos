@@ -2,7 +2,7 @@
 
 ## V4.2.8
 
-#### Date: 12/4/2026
+#### Date: 12/8/2026
 
 ### :rocket: Features
 
@@ -82,7 +82,8 @@
     -   Added the `'login'` option for procedure origins, which allows the configured account origins and verified custom domains.
 -   Added the `strictCustomDomain` option to `requestLogin` ([#908](https://github.com/casual-simulation/casualos/issues/908)).
     -   When `true`, a login whose `customDomain` is not a verified custom domain fails with `not_found` and creates no user, instead of falling back to `loginStudioId` or the global user pool.
-    -   Defaults to `false`, because the auth site sends the referrer's hostname as `customDomain`, which usually isn't a custom domain.
+    -   Defaults to `true`, so logins never silently land in the wrong user pool. Pass `false` only when `customDomain` is a guess.
+    -   The auth site passes `false`, because it sends the referrer's hostname as `customDomain`, which usually isn't a custom domain. Clients that call `requestLogin` directly with an unverified `customDomain` will now get `not_found` unless they pass `strictCustomDomain: false`.
 -   Verified custom domains are now re-checked periodically ([#902](https://github.com/casual-simulation/casualos/issues/902)).
     -   A scheduled background job re-runs DNS verification for every verified domain (daily at 4:07am by default) and records when each domain was last checked and how many checks in a row have failed.
     -   A domain that fails a set number of checks in a row (3 by default) is marked as unverified, so it is no longer trusted for allowed origins, comID login routing, web config or the web manifest. A single failed check, such as a temporary DNS outage, does not unverify a domain.
@@ -94,6 +95,26 @@
     -   When omitted, only users that belong to the primary instance are found by email or phone number.
     -   Returns `comId_not_found` if the given comID does not exist.
     -   The auth site now sends the comID it is being accessed with when adding studio members.
+-   Added `GET /api/v2/domains?hostname=<hostname>` (`getCustomDomain`) for apps that use CasualOS as a backend and need to know which studio owns the domain they are served on ([#905](https://github.com/casual-simulation/casualos/issues/905)).
+    -   Open to any origin. For a verified custom domain it returns the `domainName`, `studioId`, `comId`, `displayName` and `logoUrl` of the studio that owns it.
+    -   Returns `not_found` for unknown and unverified domains, without saying whether an unverified domain with the name exists.
+-   Added `GET /api/v2/domains/tls-allowed?domain=<hostname>` (`isTlsCertificateAllowed`) for use as the `ask` endpoint of on-demand TLS in reverse proxies like Caddy ([#907](https://github.com/casual-simulation/casualos/issues/907)).
+    -   Returns 200 for verified custom domains, for custom domains that are waiting for verification (as long as the studio that added them still has comID features), and for the server's own host names (the host names of `ALLOWED_ORIGINS`, `ALLOWED_API_ORIGINS` and the configured frontend, API and websocket origins).
+    -   Returns 404 for every other domain, so certificates can't be requested for arbitrary domains that point at the server.
+    -   Example Caddyfile:
+        ```caddy
+        {
+            on_demand_tls {
+                ask http://casualos:<port>/api/v2/domains/tls-allowed
+            }
+        }
+        https:// {
+            tls {
+                on_demand
+            }
+            reverse_proxy app:3002
+        }
+        ```
 
 ### :bug: Bug Fixes
 
@@ -105,6 +126,13 @@
     -   Domains that were verified with only a CNAME record will be unverified by the re-verification job unless the TXT record is added.
 -   Fixed `verifyCustomDomain` failing with a server error when the domain had no TXT records or no CNAME record. Missing records are now treated as empty, and the error message says which records were not found ([#903](https://github.com/casual-simulation/casualos/issues/903)).
 -   Custom domain names are now normalized when they are added and looked up: they are lower-cased, a trailing dot is removed and internationalized names are converted to punycode. `addCustomDomain` now rejects values that aren't valid host names, such as values with a scheme, port, path or wildcard, and IP addresses ([#904](https://github.com/casual-simulation/casualos/issues/904)).
+    -   Added a database migration that normalizes the names of existing custom domains (lower-cased, surrounding whitespace and a trailing dot removed). Internationalized names that were stored before normalization are not converted to punycode by the migration.
+    -   If a studio has several domains whose names only differ by their normalization, then only one is kept (the verified one, then the already normalized one, then the oldest). If several studios have verified such names, then only one stays verified (the already normalized one, then the oldest).
+    -   `requestOpenIDLogin` now normalizes `customDomain` before looking it up.
+-   Checked how websocket connections handle apps on custom domains ([#911](https://github.com/casual-simulation/casualos/issues/911)).
+    -   Websocket connections are accepted from any origin. This is intended: websocket connections are authenticated with a connection token that the client sends in its login message, never with cookies, so a page on another site can't use a visitor's credentials by opening a connection. An `Origin` check would also not stop non-browser clients, which can send any origin.
+    -   HTTP requests sent over a websocket connection (`http_request` messages) get the same origin checks as normal HTTP requests, using the origin of the websocket connection. So apps on verified custom domains can use `api` and login procedures over websockets, and other account procedures are refused, just like over HTTP.
+    -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
 
 ## V4.2.7
 

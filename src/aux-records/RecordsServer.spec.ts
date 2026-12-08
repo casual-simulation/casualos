@@ -21,6 +21,7 @@ import {
     RecordsServer,
     validateOrigin,
     getSessionKey,
+    INVALID_ORIGIN_RESULT,
 } from './RecordsServer';
 import type {
     GenericHttpHeaders,
@@ -3145,6 +3146,50 @@ describe('RecordsServer', () => {
             `/api/{userId:${userId}}/subscription/manage`,
             () => ''
         );
+    });
+
+    describe('PRIVO2 routes', () => {
+        it('passes the webhook header and JSON body to the authenticated handler', async () => {
+            const body = {
+                id: 'event',
+                sid: 'sid',
+                event_types: ['consent_updated'],
+            };
+            const handler = jest
+                .spyOn(authController, 'handlePrivo2Webhook')
+                .mockResolvedValue({ success: true });
+            const result = await server.handleHttpRequest(
+                httpPost('/api/v2/privo2/webhook', JSON.stringify(body), {
+                    'x-privo2-key': 'test-webhook-secret',
+                })
+            );
+            expect(result.statusCode).toBe(200);
+            expect(handler).toHaveBeenCalledWith('test-webhook-secret', body);
+        });
+
+        it('rejects a webhook without valid credentials', async () => {
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/privo2/webhook',
+                    JSON.stringify({
+                        id: 'event',
+                        sid: 'sid',
+                        event_types: ['consent_updated'],
+                    }),
+                    {}
+                )
+            );
+            expect(result.statusCode).toBe(403);
+        });
+
+        it('requires a session to retry credential setup', async () => {
+            const result = await server.handleHttpRequest(
+                httpPost('/api/v2/privo2/credentials', '{}', {
+                    origin: 'https://account-origin.com',
+                })
+            );
+            expect(result.statusCode).toBe(403);
+        });
     });
 
     describe('POST /api/stripeWebhook', () => {
@@ -30120,6 +30165,124 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         });
     });
 
+    describe('GET /api/v2/domains', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+                comId: 'domainComId',
+                logoUrl: 'https://example.com/logo.png',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it('should return the studio and comId for a verified custom domain from any origin', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=CustomDomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it.each([['unverified.com'], ['missing.com']])(
+            'should return not_found for %s',
+            async (hostname) => {
+                const result = await server.handleHttpRequest(
+                    httpGet(`/api/v2/domains?hostname=${hostname}`, apiHeaders)
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 404,
+                    body: {
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage: 'The custom domain was not found.',
+                    },
+                    headers: apiCorsHeaders,
+                });
+            }
+        );
+    });
+
+    describe('GET /api/v2/domains/tls-allowed', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+        });
+
+        it.each([
+            ['customdomain.com'],
+            ['account-origin.com'],
+            ['api-origin.com'],
+        ])('should return 200 for %s', async (domain) => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=${domain}`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: {},
+            });
+        });
+
+        it('should return 404 for unknown domains', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=unknown.com`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'not_found',
+                    errorMessage:
+                        'TLS certificates are not allowed for the domain.',
+                },
+                headers: {},
+            });
+        });
+    });
+
     describe('GET /api/v2/site.webmanifest', () => {
         beforeEach(async () => {
             store.playerWebManifest = WEB_MANIFEST_SCHEMA.parse({
@@ -36760,6 +36923,134 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         });
 
         describe('http', () => {
+            describe('custom domains', () => {
+                const customOrigin = 'https://bible.church.org';
+
+                beforeEach(async () => {
+                    await store.addStudio({
+                        id: 'studio1',
+                        displayName: 'Studio 1',
+                        comId: 'comId1',
+                    });
+                    await store.saveCustomDomain({
+                        id: 'customDomain1',
+                        studioId: 'studio1',
+                        domainName: 'bible.church.org',
+                        verificationKey: 'verificationKey',
+                        verified: true,
+                    });
+                });
+
+                function loginRequest(headers: GenericHttpHeaders) {
+                    return messageEvent(1, {
+                        type: 'http_request',
+                        id: 1,
+                        request: httpPost(
+                            `/api/v2/login`,
+                            JSON.stringify({
+                                address: 'custom@example.com',
+                                addressType: 'email',
+                            }),
+                            headers
+                        ),
+                    });
+                }
+
+                function getResponse() {
+                    const message = getWebsocketHttpResponse(
+                        websocketMessenger,
+                        connectionId,
+                        1
+                    );
+                    return {
+                        statusCode: message.response.statusCode,
+                        body: JSON.parse(message.response.body as string),
+                    };
+                }
+
+                it('should allow login procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({}),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    const response = getResponse();
+                    expect(response).toEqual({
+                        statusCode: 200,
+                        body: expect.objectContaining({ success: true }),
+                    });
+
+                    const user = await store.findUser(response.body.userId);
+                    expect(user?.loginStudioId).toBe('studio1');
+                });
+
+                it('should not allow other account procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            messageEvent(1, {
+                                type: 'http_request',
+                                id: 1,
+                                request: httpPost(
+                                    `/api/v2/email/valid`,
+                                    JSON.stringify({
+                                        email: 'custom@example.com',
+                                    }),
+                                    {}
+                                ),
+                            }),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should use the origin of the connection instead of the origin header in the message', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({ origin: customOrigin }),
+                            undefined,
+                            'https://unknown.example.com'
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should ignore the host header in the message when the connection has no origin', async () => {
+                    await server.handleWebsocketRequest({
+                        ...wsMessage(
+                            connectionId,
+                            loginRequest({ host: 'bible.church.org' })
+                        ),
+                        origin: undefined,
+                    });
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                    expect(
+                        store.users.filter(
+                            (u) => u.email === 'custom@example.com'
+                        )
+                    ).toEqual([]);
+                });
+            });
+
             it('should send an HTTP request and return the response', async () => {
                 await server.handleWebsocketRequest(
                     wsMessage(
