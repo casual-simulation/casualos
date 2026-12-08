@@ -211,6 +211,7 @@ describe('AuthManager', () => {
                             address: 'myAddress',
                             addressType: 'email',
                             customDomain: 'myreferrer.example.com',
+                            strictCustomDomain: false,
                         },
                     }),
                     headers: expect.objectContaining({}),

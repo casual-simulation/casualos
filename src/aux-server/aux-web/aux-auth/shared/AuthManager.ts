@@ -798,6 +798,9 @@ export class AuthManager {
             addressType,
             loginStudioId: loginStudioId ?? undefined,
             customDomain: customDomain ?? undefined,
+            // The custom domain is guessed from the referrer, which is usually not a custom domain,
+            // so unverified domains should be ignored instead of failing the login.
+            strictCustomDomain: customDomain ? false : undefined,
         });
     }
 

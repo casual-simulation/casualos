@@ -523,7 +523,10 @@ export class AuthController {
                       )
                     : null;
 
-                if (!customDomain && request.strictCustomDomain) {
+                // Unverified custom domains are rejected unless the client explicitly opts out,
+                // so that logins never silently land in the wrong user pool.
+                const strictCustomDomain = request.strictCustomDomain ?? true;
+                if (!customDomain && strictCustomDomain) {
                     return {
                         success: false,
                         errorCode: 'not_found',
@@ -532,8 +535,9 @@ export class AuthController {
                     };
                 }
 
-                // The auth site sends the referrer's hostname as the custom domain,
-                // so by default hostnames that aren't verified custom domains have to be ignored.
+                // Only reached for unverified domains when strictCustomDomain is false.
+                // The auth site does this because it sends the referrer's hostname as the custom domain,
+                // which usually isn't a custom domain.
                 if (customDomain) {
                     console.log(
                         `[AuthController] [requestLogin] Logging into studio (${customDomain.studioId}) for custom domain: ${request.customDomain}.`
@@ -979,10 +983,12 @@ export class AuthController {
                     };
                 }
             } else if (request.customDomain) {
-                const customDomain =
-                    await this._records.getVerifiedCustomDomainByName(
-                        request.customDomain
-                    );
+                const domainName = normalizeDomainName(request.customDomain);
+                const customDomain = domainName
+                    ? await this._records.getVerifiedCustomDomainByName(
+                          domainName
+                      )
+                    : null;
 
                 if (customDomain) {
                     loginStudio = customDomain.studio;
@@ -4714,13 +4720,15 @@ export interface LoginRequest {
      * The custom domain (i.e. hostname) that the login is for.
      *
      * If specified, then the hostname will be used to determine the studio/comID that the login is for.
-     * Hostnames that are not verified custom domains are ignored, unless strictCustomDomain is true.
+     * Hostnames that are not verified custom domains are rejected with a not_found error, unless strictCustomDomain is false.
      */
     customDomain?: string | null;
 
     /**
      * Whether the login should be rejected with a not_found error if customDomain is not a verified custom domain.
-     * If false or omitted, then unverified custom domains are ignored and the login uses loginStudioId or the global user pool.
+     * Defaults to true.
+     * If false, then unverified custom domains are ignored and the login uses loginStudioId or the global user pool.
+     * Only use false when the custom domain is a guess (e.g. the referrer's hostname).
      */
     strictCustomDomain?: boolean | null;
 

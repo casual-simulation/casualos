@@ -1183,13 +1183,14 @@ describe('AuthController', () => {
                 ['unknown', 'missing.example.com'],
                 ['invalid', 'https://studio1.example.com/path'],
             ])(
-                'should ignore %s custom domains',
+                'should ignore %s custom domains when strictCustomDomain is false',
                 async (desc, customDomain) => {
                     const response = await controller.requestLogin({
                         address: 'test@example.com',
                         addressType: 'email',
                         ipAddress: '127.0.0.1',
                         customDomain,
+                        strictCustomDomain: false,
                     });
 
                     expect(response.success).toBe(true);
@@ -1201,6 +1202,50 @@ describe('AuthController', () => {
                     ]);
                 }
             );
+
+            it.each([
+                ['unverified', 'unverified.example.com'],
+                ['unknown', 'missing.example.com'],
+                ['invalid', 'https://studio1.example.com/path'],
+            ])(
+                'should reject %s custom domains by default',
+                async (desc, customDomain) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        customDomain,
+                    });
+
+                    expect(response).toEqual({
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage:
+                            'The specified custom domain was not found.',
+                    });
+                    expect(store.users).toEqual([]);
+                    expect(messenger.messages).toEqual([]);
+                }
+            );
+
+            it('should use loginStudioId when an unverified custom domain is ignored', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'unverified.example.com',
+                    strictCustomDomain: false,
+                    loginStudioId: 'studio2',
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio2',
+                    }),
+                ]);
+            });
 
             it.each([
                 ['unverified', 'unverified.example.com'],
@@ -1283,12 +1328,13 @@ describe('AuthController', () => {
                 ]);
             });
 
-            it('should reject an unverified custom domain when the request comes from a custom domain', async () => {
+            it('should reject an ignored unverified custom domain when the request comes from a custom domain', async () => {
                 const response = await controller.requestLogin({
                     address: 'test@example.com',
                     addressType: 'email',
                     ipAddress: '127.0.0.1',
                     customDomain: 'unverified.example.com',
+                    strictCustomDomain: false,
                     originStudioId: 'studio1',
                 });
 
@@ -3395,6 +3441,12 @@ describe('AuthController', () => {
                         true,
                         { customDomain: 'studio2.example.com' },
                         'studio2',
+                    ],
+                    [
+                        'custom domain that is not normalized',
+                        true,
+                        { customDomain: 'Studio1.Example.com.' },
+                        'studio1',
                     ],
                 ];
 
