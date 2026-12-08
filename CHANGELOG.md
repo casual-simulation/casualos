@@ -94,6 +94,26 @@
     -   When omitted, only users that belong to the primary instance are found by email or phone number.
     -   Returns `comId_not_found` if the given comID does not exist.
     -   The auth site now sends the comID it is being accessed with when adding studio members.
+-   Added `GET /api/v2/domains?hostname=<hostname>` (`getCustomDomain`) for apps that use CasualOS as a backend and need to know which studio owns the domain they are served on ([#905](https://github.com/casual-simulation/casualos/issues/905)).
+    -   Open to any origin. For a verified custom domain it returns the `domainName`, `studioId`, `comId`, `displayName` and `logoUrl` of the studio that owns it.
+    -   Returns `not_found` for unknown and unverified domains, without saying whether an unverified domain with the name exists.
+-   Added `GET /api/v2/domains/tls-allowed?domain=<hostname>` (`isTlsCertificateAllowed`) for use as the `ask` endpoint of on-demand TLS in reverse proxies like Caddy ([#907](https://github.com/casual-simulation/casualos/issues/907)).
+    -   Returns 200 for verified custom domains, for custom domains that are waiting for verification (as long as the studio that added them still has comID features), and for the server's own host names (the host names of `ALLOWED_ORIGINS`, `ALLOWED_API_ORIGINS` and the configured frontend, API and websocket origins).
+    -   Returns 404 for every other domain, so certificates can't be requested for arbitrary domains that point at the server.
+    -   Example Caddyfile:
+        ```caddy
+        {
+            on_demand_tls {
+                ask http://casualos:<port>/api/v2/domains/tls-allowed
+            }
+        }
+        https:// {
+            tls {
+                on_demand
+            }
+            reverse_proxy app:3002
+        }
+        ```
 
 ### :bug: Bug Fixes
 

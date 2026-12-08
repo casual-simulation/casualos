@@ -274,6 +274,15 @@ export interface RecordsStore {
     ): Promise<CustomDomainWithStudio | null>;
 
     /**
+     * Lists every custom domain (verified or not) that has the given domain name, across all studios.
+     *
+     * @param domainName The normalized domain name.
+     */
+    listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]>;
+
+    /**
      * Lists the custom domains that are currently verified, ordered by ID.
      * Used to periodically re-verify domains.
      *

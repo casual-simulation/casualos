@@ -6005,6 +6005,37 @@ export class RecordsServer {
                     return genericResult(result);
                 }),
 
+            getCustomDomain: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains')
+                .inputs(
+                    z.object({
+                        hostname: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ hostname }) => {
+                    const result = await this._records.getCustomDomainInfo(
+                        hostname
+                    );
+                    return genericResult(result);
+                }),
+
+            isTlsCertificateAllowed: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains/tls-allowed')
+                .inputs(
+                    z.object({
+                        domain: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ domain }) => {
+                    const result = await this._records.isTlsCertificateAllowed({
+                        domain,
+                        firstPartyHostnames: this._getFirstPartyHostnames(),
+                    });
+                    return genericResult(result);
+                }),
+
             requestStudioComId: procedure()
                 .origins('account')
                 .http('POST', '/api/v2/studios/requestComId')
@@ -8347,6 +8378,26 @@ export class RecordsServer {
             return customDomain.value;
         }
         return null;
+    }
+
+    /**
+     * Gets the host names of the origins that this server is configured to accept requests from.
+     */
+    private _getFirstPartyHostnames(): string[] {
+        const hostnames = new Set<string>();
+        for (let origins of [
+            this._allowedAccountOrigins,
+            this._allowedApiOrigins,
+        ]) {
+            for (let origin of origins ?? []) {
+                try {
+                    hostnames.add(new URL(origin).hostname);
+                } catch (err) {
+                    // Ignore origins that are not valid URLs.
+                }
+            }
+        }
+        return [...hostnames];
     }
 
     /**

@@ -170,6 +170,12 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
         throw new Error('Method not implemented.');
     }
 
+    listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        throw new Error('Method not implemented.');
+    }
+
     listVerifiedCustomDomains(
         afterId: string | null,
         limit: number

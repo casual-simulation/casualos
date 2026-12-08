@@ -665,6 +665,33 @@ export class MemoryStore
         };
     }
 
+    async listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        const results: CustomDomainWithStudio[] = [];
+        for (let domain of this._customDomains) {
+            if (domain.domainName !== domainName) {
+                continue;
+            }
+            const studio = await this.getStudioById(domain.studioId);
+            if (!studio) {
+                continue;
+            }
+            results.push({
+                id: domain.id,
+                domainName: domain.domainName,
+                studioId: domain.studioId,
+                verificationKey: domain.verificationKey,
+                verified: domain.verified,
+                expectedHostName: domain.expectedHostName,
+                lastCheckedAtMs: domain.lastCheckedAtMs,
+                consecutiveFailedChecks: domain.consecutiveFailedChecks,
+                studio,
+            });
+        }
+        return results;
+    }
+
     async getCustomDomainById(
         domainId: string
     ): Promise<CustomDomainWithStudio | null> {
