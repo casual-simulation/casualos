@@ -9009,12 +9009,24 @@ export class RecordsServer {
                 data as RequestMissingPermissionResponseMessage
             );
         } else if (data.type === 'http_request') {
+            // HTTP requests sent over a websocket get the same origin checks as normal HTTP requests,
+            // including the rules for verified custom domains.
+            // The origin always comes from the websocket connection (which the browser sets),
+            // never from the headers that the client sent in the message.
+            // The client's host header is also dropped, since it would otherwise be used to find the custom domain
+            // (and therefore the studio) that the request came from when the connection has no origin.
             let headers: GenericHttpHeaders = {};
 
             for (let key in data.request.headers) {
-                headers[key.toLowerCase()] = data.request.headers[key];
+                const name = key.toLowerCase();
+                if (name === 'host' || name === 'origin') {
+                    continue;
+                }
+                headers[name] = data.request.headers[key];
             }
-            headers.origin = request.origin;
+            if (request.origin) {
+                headers.origin = request.origin;
+            }
 
             const httpRequest: GenericHttpRequest = {
                 path: data.request.path,
