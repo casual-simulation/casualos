@@ -5985,6 +5985,45 @@ export class RecordsServer {
                     return genericResult(result);
                 }),
 
+            updateCustomDomainAppConfig: procedure()
+                .origins('account')
+                .http('PUT', '/api/v2/studios/domains/appConfig')
+                .inputs(
+                    z.object({
+                        customDomainId: z.string().nonempty(),
+                        appConfig: z
+                            .record(z.string(), z.unknown())
+                            .nullable()
+                            .optional()
+                            .describe(
+                                'The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.'
+                            ),
+                    })
+                )
+                .handler(async ({ customDomainId, appConfig }, context) => {
+                    const sessionKeyValidation = await this._validateSessionKey(
+                        context.sessionKey
+                    );
+                    if (sessionKeyValidation.success === false) {
+                        if (
+                            sessionKeyValidation.errorCode === 'no_session_key'
+                        ) {
+                            return NOT_LOGGED_IN_RESULT;
+                        }
+                        return sessionKeyValidation;
+                    }
+
+                    const result =
+                        await this._records.updateCustomDomainAppConfig({
+                            userId: sessionKeyValidation.userId,
+                            userRole: sessionKeyValidation.role,
+                            customDomainId,
+                            appConfig: appConfig ?? null,
+                        });
+
+                    return genericResult(result);
+                }),
+
             verifyCustomDomain: procedure()
                 .origins('account')
                 .http('POST', '/api/v2/studios/domains/verify')

@@ -29567,6 +29567,217 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         );
     });
 
+    describe('PUT /api/v2/studios/domains/appConfig', () => {
+        let domainId: string;
+
+        beforeEach(async () => {
+            domainId = 'domain-id';
+
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'test-comid',
+            });
+
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: userId,
+                isPrimaryContact: true,
+                role: 'admin',
+            });
+
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId: 'studioId',
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+        });
+
+        it('should set the app config of the custom domain', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: {
+                            customization: 'recordName.id',
+                        },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({
+                customization: 'recordName.id',
+            });
+        });
+
+        it('should clear the app config when given null', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                abc: 'def',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: null,
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toBeNull();
+        });
+
+        it('should return not_logged_in when the user is not logged in', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 401,
+                body: {
+                    success: false,
+                    errorCode: 'not_logged_in',
+                    errorMessage:
+                        'The user is not logged in. A session key must be provided for this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should return not_authorized if the user is not an admin', async () => {
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: ownerId,
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        authorization: `Bearer ${ownerSessionKey}`,
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 403,
+                body: {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+
+        it('should reject app configs that are not objects', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: [1, 2, 3],
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                    issues: expect.any(Array),
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should reject app configs that are larger than 16 KB', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { value: 'a'.repeat(16 * 1024) },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The app config must be at most 16384 bytes when serialized to JSON.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        testUrl(
+            'account',
+            'PUT',
+            '/api/v2/studios/domains/appConfig',
+            () =>
+                JSON.stringify({
+                    customDomainId: 'domain-id',
+                    appConfig: { abc: 'def' },
+                }),
+            () => authenticatedHeaders
+        );
+    });
+
     describe('GET /api/v2/studios/domains/list', () => {
         beforeEach(async () => {
             await store.addStudio({
@@ -29621,6 +29832,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -29628,6 +29840,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29770,6 +29983,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29820,6 +30034,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -29827,6 +30042,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-3',
@@ -29834,6 +30050,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -30205,6 +30422,35 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                     comId: 'domainComId',
                     displayName: 'Domain Studio',
                     logoUrl: 'https://example.com/logo.png',
+                    appConfig: null,
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it('should include the app config of the custom domain', async () => {
+            await store.updateCustomDomainAppConfig('domain-1', {
+                customization: 'recordName.id',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=customdomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: {
+                        customization: 'recordName.id',
+                    },
                 },
                 headers: corsHeaders('https://some-other-app.com'),
             });

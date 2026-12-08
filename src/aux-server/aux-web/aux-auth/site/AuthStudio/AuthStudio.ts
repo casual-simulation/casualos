@@ -167,6 +167,10 @@ export default class AuthStudio extends Vue {
     deletingDomain: string = null;
     domainError: string = null;
     verificationRecords: DomainNameVerificationDNSRecord[] = null;
+    editingAppConfigDomain: ListedCustomDomain = null;
+    appConfigText: string = '';
+    appConfigError: string = null;
+    savingAppConfig: boolean = false;
 
     errors: FormError[] = [];
 
@@ -319,6 +323,10 @@ export default class AuthStudio extends Vue {
         return this.customDomains.length;
     }
 
+    get appConfigFieldClass() {
+        return this.appConfigError ? 'md-invalid' : '';
+    }
+
     get newDomainFieldClass() {
         return this.domainError ? 'md-invalid' : '';
     }
@@ -364,6 +372,7 @@ export default class AuthStudio extends Vue {
 
     closeCustomDomains() {
         this.showCustomDomains = false;
+        this.cancelEditDomainAppConfig();
         this.newDomainName = '';
         this.domainError = null;
         this.verificationRecords = null;
@@ -459,6 +468,88 @@ export default class AuthStudio extends Vue {
         }
     }
 
+    editDomainAppConfig(domain: ListedCustomDomain) {
+        this.editingAppConfigDomain = domain;
+        this.appConfigError = null;
+        this.appConfigText = domain.appConfig
+            ? JSON.stringify(domain.appConfig, null, 2)
+            : '';
+    }
+
+    cancelEditDomainAppConfig() {
+        this.editingAppConfigDomain = null;
+        this.appConfigText = '';
+        this.appConfigError = null;
+    }
+
+    async saveDomainAppConfig() {
+        const text = this.appConfigText.trim();
+        let appConfig: Record<string, unknown> = null;
+        if (text) {
+            try {
+                appConfig = JSON.parse(text);
+            } catch (err) {
+                this.appConfigError = 'The app config must be valid JSON.';
+                return;
+            }
+            if (
+                !appConfig ||
+                typeof appConfig !== 'object' ||
+                Array.isArray(appConfig)
+            ) {
+                this.appConfigError = 'The app config must be a JSON object.';
+                return;
+            }
+        }
+        await this._updateDomainAppConfig(appConfig);
+    }
+
+    async clearDomainAppConfig() {
+        if (
+            !confirm(
+                `Are you sure you want to clear the app config for ${this.editingAppConfigDomain.domainName}?`
+            )
+        ) {
+            return;
+        }
+        await this._updateDomainAppConfig(null);
+    }
+
+    private async _updateDomainAppConfig(
+        appConfig: Record<string, unknown> | null
+    ) {
+        const domain = this.editingAppConfigDomain;
+        if (!domain) {
+            return;
+        }
+        try {
+            this.savingAppConfig = true;
+            this.appConfigError = null;
+
+            const result = await authManager.client.updateCustomDomainAppConfig(
+                {
+                    customDomainId: domain.id,
+                    appConfig,
+                }
+            );
+
+            if (result.success === false) {
+                this.appConfigError =
+                    result.errorMessage || 'Failed to save the app config';
+                return;
+            }
+
+            this.cancelEditDomainAppConfig();
+            await this.loadCustomDomains();
+        } catch (error) {
+            console.error('Error saving domain app config:', error);
+            this.appConfigError =
+                'An error occurred while saving the app config';
+        } finally {
+            this.savingAppConfig = false;
+        }
+    }
+
     async deleteDomain(domain: ListedCustomDomain) {
         if (!confirm(`Are you sure you want to delete ${domain.domainName}?`)) {
             return;
@@ -476,6 +567,10 @@ export default class AuthStudio extends Vue {
                 this.domainError =
                     result.errorMessage || 'Failed to delete domain';
                 return;
+            }
+
+            if (this.editingAppConfigDomain?.id === domain.id) {
+                this.cancelEditDomainAppConfig();
             }
 
             // Clear verification instructions if this was the domain being added

@@ -37,6 +37,7 @@ import type {
     CustomDomainWithStudio,
     CustomDomain,
     CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
 } from '@casual-simulation/aux-records';
 import {
     COM_ID_PLAYER_CONFIG,
@@ -46,10 +47,10 @@ import {
 } from '@casual-simulation/aux-records';
 import type {
     PrismaClient,
-    Prisma,
     Studio as PrismaStudio,
     CustomDomain as PrismaCustomDomain,
 } from '../generated-sqlite';
+import { Prisma } from '../generated-sqlite';
 import { traced } from '@casual-simulation/aux-records/tracing/TracingDecorators';
 import type z from 'zod';
 import { WEB_MANIFEST_SCHEMA } from '@casual-simulation/aux-common/common/WebManifest';
@@ -215,6 +216,23 @@ export class SqliteRecordsStore implements RecordsStore {
         });
     }
 
+    async updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
+        await this._client.customDomain.updateMany({
+            where: {
+                id: domainId,
+            },
+            data: {
+                appConfig: appConfig
+                    ? (appConfig as Prisma.InputJsonObject)
+                    : Prisma.DbNull,
+                updatedAt: Date.now(),
+            },
+        });
+    }
+
     private _convertToCustomDomain(domain: PrismaCustomDomain): CustomDomain {
         return {
             id: domain.id,
@@ -227,6 +245,7 @@ export class SqliteRecordsStore implements RecordsStore {
                 ? Number(domain.lastCheckedAt)
                 : null,
             consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: (domain.appConfig as CustomDomainAppConfig) ?? null,
         };
     }
 
