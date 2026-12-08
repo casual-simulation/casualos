@@ -82,7 +82,8 @@
     -   Added the `'login'` option for procedure origins, which allows the configured account origins and verified custom domains.
 -   Added the `strictCustomDomain` option to `requestLogin` ([#908](https://github.com/casual-simulation/casualos/issues/908)).
     -   When `true`, a login whose `customDomain` is not a verified custom domain fails with `not_found` and creates no user, instead of falling back to `loginStudioId` or the global user pool.
-    -   Defaults to `false`, because the auth site sends the referrer's hostname as `customDomain`, which usually isn't a custom domain.
+    -   Defaults to `true`, so logins never silently land in the wrong user pool. Pass `false` only when `customDomain` is a guess.
+    -   The auth site passes `false`, because it sends the referrer's hostname as `customDomain`, which usually isn't a custom domain. Clients that call `requestLogin` directly with an unverified `customDomain` will now get `not_found` unless they pass `strictCustomDomain: false`.
 -   Verified custom domains are now re-checked periodically ([#902](https://github.com/casual-simulation/casualos/issues/902)).
     -   A scheduled background job re-runs DNS verification for every verified domain (daily at 4:07am by default) and records when each domain was last checked and how many checks in a row have failed.
     -   A domain that fails a set number of checks in a row (3 by default) is marked as unverified, so it is no longer trusted for allowed origins, comID login routing, web config or the web manifest. A single failed check, such as a temporary DNS outage, does not unverify a domain.
@@ -125,6 +126,9 @@
     -   Domains that were verified with only a CNAME record will be unverified by the re-verification job unless the TXT record is added.
 -   Fixed `verifyCustomDomain` failing with a server error when the domain had no TXT records or no CNAME record. Missing records are now treated as empty, and the error message says which records were not found ([#903](https://github.com/casual-simulation/casualos/issues/903)).
 -   Custom domain names are now normalized when they are added and looked up: they are lower-cased, a trailing dot is removed and internationalized names are converted to punycode. `addCustomDomain` now rejects values that aren't valid host names, such as values with a scheme, port, path or wildcard, and IP addresses ([#904](https://github.com/casual-simulation/casualos/issues/904)).
+    -   Added a database migration that normalizes the names of existing custom domains (lower-cased, surrounding whitespace and a trailing dot removed). Internationalized names that were stored before normalization are not converted to punycode by the migration.
+    -   If a studio has several domains whose names only differ by their normalization, then only one is kept (the verified one, then the already normalized one, then the oldest). If several studios have verified such names, then only one stays verified (the already normalized one, then the oldest).
+    -   `requestOpenIDLogin` now normalizes `customDomain` before looking it up.
 
 ## V4.2.7
 
