@@ -63,7 +63,13 @@ import { EventRecordsController } from './EventRecordsController';
 import { DataRecordsController } from './DataRecordsController';
 import type { DataRecordsStore } from './DataRecordsStore';
 import { FileRecordsController } from './FileRecordsController';
-import { getHash } from '@casual-simulation/crypto';
+import {
+    getHash,
+    decryptPrivateKeyV1,
+    getPublicKeyV1,
+    keypair,
+    signWithPrivateKeyV1,
+} from '@casual-simulation/crypto';
 import type { FulfillCheckoutSessionSuccess } from './SubscriptionController';
 import { SubscriptionController } from './SubscriptionController';
 import type { StripeInterface } from './StripeInterface';
@@ -254,6 +260,11 @@ import {
 import type { DomainNameValidator } from './dns';
 import { WEB_MANIFEST_SCHEMA } from '@casual-simulation/aux-common/common/WebManifest';
 import { METADATA_KEY } from './ConfigurationStore';
+import {
+    formatServiceRequestMessage,
+    MemoryServiceAccountNonceStore,
+    ServiceAccountController,
+} from './ServiceAccountController';
 
 jest.setTimeout(10000); // 10 seconds
 
@@ -445,6 +456,7 @@ describe('RecordsServer', () => {
 
     let policyController: PolicyController;
     let sharedPermissionsController: SharedPermissionsController;
+    let serviceAccountController: ServiceAccountController;
     let webhookController: WebhookRecordsController;
     let webhookStore: MemoryWebhookRecordsStore;
     let proxyController: ProxyController;
@@ -566,6 +578,10 @@ describe('RecordsServer', () => {
     };
 
     const accountOrigin = 'https://account-origin.com';
+    const serviceAudience = 'https://api.example.com';
+    // Generating keypairs is slow (scrypt), so only do it once.
+    const serviceKeypair = keypair('password');
+    const serviceSecretKey = decryptPrivateKeyV1(serviceKeypair, 'password');
     const apiOrigin = 'https://api-origin.com';
     const recordName = 'testRecord';
     let privoClient: PrivoClientInterface;
@@ -723,6 +739,20 @@ describe('RecordsServer', () => {
             policyController,
             store
         );
+        serviceAccountController = new ServiceAccountController({
+            config: {
+                audience: serviceAudience,
+                keys: [
+                    {
+                        keyId: 'key1',
+                        serviceId: 'service1',
+                        publicKey: getPublicKeyV1(serviceKeypair),
+                    },
+                ],
+            },
+            auth: authController,
+            nonceStore: new MemoryServiceAccountNonceStore(),
+        });
 
         eventsController = new EventRecordsController({
             config: store,
@@ -1067,6 +1097,7 @@ describe('RecordsServer', () => {
             viewTemplateRenderer: viewTemplateRenderer,
             linkPreviewController,
             sharedPermissionsController,
+            serviceAccountController,
         });
         defaultHeaders = {
             origin: 'test.com',
@@ -3738,6 +3769,285 @@ describe('RecordsServer', () => {
             httpPost('/api/v2/replaceSession', '', authenticatedHeaders)
         );
         testRateLimit('POST', `/api/v2/replaceSession`, () => '');
+    });
+
+    describe('service accounts', () => {
+        const serviceNow = 1_000_000_000;
+
+        function signedHeaders(
+            procedure: string,
+            body: string,
+            options: { keyId?: string; secretKey?: Uint8Array } = {}
+        ): GenericHttpHeaders {
+            const keyId = options.keyId ?? 'key1';
+            const timestamp = String(serviceNow);
+            return {
+                'content-type': 'application/json',
+                'x-casualos-key-id': keyId,
+                'x-casualos-timestamp': timestamp,
+                'x-casualos-signature': signWithPrivateKeyV1(
+                    options.secretKey ?? serviceSecretKey,
+                    formatServiceRequestMessage({
+                        audience: serviceAudience,
+                        keyId,
+                        procedure,
+                        timestamp,
+                        body,
+                    })
+                ),
+            };
+        }
+
+        beforeEach(() => {
+            serviceAccountController.now = () => serviceNow;
+        });
+
+        describe('POST /api/v2/serviceAccounts', () => {
+            it('should create a service account when the request is signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+
+                const user = await store.findUser(data.userId);
+                expect(user).toMatchObject({
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+                expect(user.role).toBeUndefined();
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'createServiceAccount',
+                    { name: 'My Importer', requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'createServiceAccount',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+            });
+
+            it('should not require a session key', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+                expect(headers.authorization).toBeUndefined();
+
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+
+                expect(result.statusCode).toBe(200);
+            });
+
+            it('should return 401 when the request is not signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: false,
+                    errorCode: 'invalid_signature',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not accept a super user session key instead of a signature', async () => {
+                const user = await store.findUser(userId);
+                await store.saveUser({
+                    ...user,
+                    role: 'superUser',
+                });
+
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should return 409 when the request is replayed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+
+                const first = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(first.statusCode).toBe(200);
+
+                const second = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(second.statusCode).toBe(409);
+                expect(JSON.parse(second.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'request_replayed',
+                });
+            });
+
+            it('should validate the input', async () => {
+                const body = JSON.stringify({
+                    name: '',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(400);
+            });
+        });
+
+        describe('POST /api/v2/serviceAccounts/sessions', () => {
+            let serviceUserId: string;
+
+            beforeEach(async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'create',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+                serviceUserId = JSON.parse(result.body as string).userId;
+            });
+
+            it('should issue a session for the service account', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: serviceUserId,
+                    sessionKey: expect.any(String),
+                    connectionKey: expect.any(String),
+                    expireTimeMs: expect.any(Number),
+                });
+
+                const validation = await authController.validateSessionKey(
+                    data.sessionKey
+                );
+                expect(validation).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                    role: 'none',
+                });
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'issueServiceAccountSession',
+                    { userId: serviceUserId, requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'issueServiceAccountSession',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                });
+            });
+
+            it('should not accept a signature that was made for createServiceAccount', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should not issue sessions for normal users', async () => {
+                const body = JSON.stringify({
+                    userId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(403);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'not_authorized',
+                });
+            });
+        });
     });
 
     describe('POST /api/v2/revokeAllSessions', () => {

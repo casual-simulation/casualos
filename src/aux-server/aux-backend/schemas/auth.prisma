@@ -51,6 +51,11 @@ model User {
 
     role String?
 
+    // Whether the user is a service account that was created by a trusted backend service.
+    isServiceAccount Boolean?
+    // The ID of the service that created the service account.
+    serviceAccountServiceId String?
+
     // The Studio that this user logs into.
     // Used to differentiate between users who belong to the primary instance
     // and users who belong to a comId.
@@ -196,6 +201,9 @@ model AuthSession {
     revokeTime DateTime?
 
     revocable  Boolean?
+
+    // The ID of the service account key that issued the session.
+    serviceAccountKeyId String?
 
     requestId String?
     request LoginRequest? @relation(fields: [requestId], references: [requestId])

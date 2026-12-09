@@ -658,6 +658,11 @@ export interface ListedStudioAssignmentUser {
      */
     privoServiceId: string | null;
     privo2ServiceId?: string | null;
+
+    /**
+     * Whether the user is a service account.
+     */
+    isServiceAccount?: boolean | null;
 }
 
 /**

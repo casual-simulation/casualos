@@ -108,7 +108,10 @@ export type KnownErrorCodes =
     | 'url_not_html'
     | 'site_rate_limited'
     | 'session_key_required_for_openid'
-    | 'shared_permission_expired';
+    | 'shared_permission_expired'
+    | 'invalid_signature'
+    | 'request_expired'
+    | 'request_replayed';
 
 /**
  * Gets the status code that should be used for the given response.
@@ -238,6 +241,12 @@ export function getStatusCode(
             return 401;
         } else if (response.errorCode === 'shared_permission_expired') {
             return 403;
+        } else if (response.errorCode === 'invalid_signature') {
+            return 401;
+        } else if (response.errorCode === 'request_expired') {
+            return 401;
+        } else if (response.errorCode === 'request_replayed') {
+            return 409;
         } else {
             return 400;
         }

@@ -21,6 +21,7 @@ import type {
     RelyingParty,
     RequestWebAuthnLoginSuccess,
     RequestWebAuthnRegistrationSuccess,
+    IssueServiceAccountSessionSuccess,
 } from './AuthController';
 import {
     AuthController,
@@ -396,6 +397,429 @@ describe('AuthController', () => {
             );
 
             expect(session).toBeFalsy();
+        });
+    });
+
+    describe('service accounts', () => {
+        const sessionIdBytes = new Uint8Array([7, 8, 9]);
+        const sessionSecretBytes = new Uint8Array([10, 11, 12]);
+        const connectionSecretBytes = new Uint8Array([11, 12, 13]);
+
+        function mockSessionBytes() {
+            randomBytesMock
+                .mockReturnValueOnce(sessionIdBytes)
+                .mockReturnValueOnce(sessionSecretBytes)
+                .mockReturnValueOnce(connectionSecretBytes);
+        }
+
+        beforeEach(() => {
+            controller.serviceAccountKeyIds = ['key1', 'key2'];
+        });
+
+        describe('createServiceAccount()', () => {
+            it('should create a regular user that is marked as a service account', async () => {
+                uuidMock.mockReturnValueOnce('uuid1');
+
+                const result = await controller.createServiceAccount({
+                    serviceId: 'service1',
+                    name: 'My Importer',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'uuid1',
+                });
+
+                const user = await store.findUser('uuid1');
+                expect(user).toEqual({
+                    id: 'uuid1',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+                expect(user.role).toBeUndefined();
+
+                // No session is created
+                expect(
+                    store.sessions.filter((s) => s.userId === 'uuid1')
+                ).toEqual([]);
+            });
+
+            it('should reject empty service IDs', async () => {
+                const result = await controller.createServiceAccount({
+                    serviceId: '',
+                    name: 'My Importer',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should reject empty names', async () => {
+                const result = await controller.createServiceAccount({
+                    serviceId: 'service1',
+                    name: '',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                });
+            });
+        });
+
+        describe('issueServiceAccountSession()', () => {
+            beforeEach(async () => {
+                await store.saveUser({
+                    id: 'serviceUser',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+
+                await store.saveUser({
+                    id: 'normalUser',
+                    email: 'test@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+            });
+
+            it('should issue a short-lived revocable session', async () => {
+                nowMock.mockReturnValue(1000);
+                mockSessionBytes();
+
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                    sessionKey: formatV1SessionKey(
+                        'serviceUser',
+                        fromByteArray(sessionIdBytes),
+                        fromByteArray(sessionSecretBytes),
+                        3601000
+                    ),
+                    connectionKey: formatV1ConnectionKey(
+                        'serviceUser',
+                        fromByteArray(sessionIdBytes),
+                        fromByteArray(connectionSecretBytes),
+                        3601000
+                    ),
+                    expireTimeMs: 3601000,
+                });
+
+                const session = await store.findSession(
+                    'serviceUser',
+                    fromByteArray(sessionIdBytes)
+                );
+                expect(session).toEqual({
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    secretHash: expect.any(String),
+                    requestId: null,
+                    connectionSecret: fromByteArray(connectionSecretBytes),
+                    grantedTimeMs: 1000,
+                    expireTimeMs: 3601000,
+                    revokeTimeMs: null,
+                    previousSessionId: null,
+                    nextSessionId: null,
+                    ipAddress: '127.0.0.1',
+                    revocable: true,
+                    serviceAccountKeyId: 'key1',
+                });
+            });
+
+            it('should not issue sessions for normal users', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'normalUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+                expect(
+                    store.sessions.filter((s) => s.userId === 'normalUser')
+                ).toEqual([]);
+            });
+
+            it('should not issue sessions for service accounts of other services', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service2',
+                    keyId: 'key2',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not issue sessions for users that do not exist', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'missing',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not issue sessions for banned service accounts', async () => {
+                const user = await store.findUser('serviceUser');
+                await store.saveUser({
+                    ...user,
+                    banTimeMs: 100,
+                    banReason: 'terms_of_service_violation',
+                });
+
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_is_banned',
+                    errorMessage: expect.any(String),
+                    banReason: 'terms_of_service_violation',
+                });
+            });
+
+            it('should require a positive lifetime', async () => {
+                for (let lifetimeMs of [0, -1, NaN, Infinity, null]) {
+                    const result = await controller.issueServiceAccountSession({
+                        userId: 'serviceUser',
+                        serviceId: 'service1',
+                        keyId: 'key1',
+                        lifetimeMs: lifetimeMs as any,
+                        ipAddress: '127.0.0.1',
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage: expect.any(String),
+                    });
+                }
+            });
+        });
+
+        describe('sessions', () => {
+            let sessionKey: string;
+            let connectionKey: string;
+
+            beforeEach(async () => {
+                await store.saveUser({
+                    id: 'serviceUser',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                    // Even if a role is somehow assigned, it must be ignored.
+                    role: 'superUser',
+                });
+
+                nowMock.mockReturnValue(1000);
+                mockSessionBytes();
+
+                const result = (await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                })) as IssueServiceAccountSessionSuccess;
+                expect(result.success).toBe(true);
+                sessionKey = result.sessionKey;
+                connectionKey = result.connectionKey;
+            });
+
+            it('should validate the session without any system role', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    allSessionsRevokedTimeMs: null,
+                    privacyFeatures: undefined,
+                    role: 'none',
+                    isServiceAccount: true,
+                });
+            });
+
+            it('should expire the session after its lifetime', async () => {
+                nowMock.mockReturnValue(3601000);
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'session_expired',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should reject the session after its key is removed', async () => {
+                nowMock.mockReturnValue(2000);
+                controller.serviceAccountKeyIds = ['key2'];
+
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'invalid_key',
+                    errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                });
+            });
+
+            it('should reject connection tokens after the key is removed', async () => {
+                nowMock.mockReturnValue(2000);
+                const token = generateV1ConnectionToken(
+                    connectionKey,
+                    'connectionId',
+                    'recordName',
+                    'inst'
+                );
+
+                const valid = await controller.validateConnectionToken(token);
+                expect(valid.success).toBe(true);
+
+                controller.serviceAccountKeyIds = null;
+
+                const result = await controller.validateConnectionToken(token);
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'invalid_token',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should be revocable', async () => {
+                nowMock.mockReturnValue(2000);
+                const revoke = await controller.revokeSession({
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    sessionKey,
+                });
+                expect(revoke.success).toBe(true);
+
+                nowMock.mockReturnValue(3000);
+                const result = await controller.validateSessionKey(sessionKey);
+                expect(result.success).toBe(false);
+            });
+
+            it('should not allow the session to be replaced', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.replaceSession({
+                    sessionKey,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not allow the service account to set an email address or phone number', async () => {
+                nowMock.mockReturnValue(2000);
+                for (let update of [
+                    { email: 'test@example.com' },
+                    { phoneNumber: '+15555555555' },
+                ]) {
+                    const result = await controller.updateUserInfo({
+                        userId: 'serviceUser',
+                        sessionKey,
+                        update,
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage: expect.any(String),
+                    });
+                }
+
+                const user = await store.findUser('serviceUser');
+                expect(user.email).toBe(null);
+                expect(user.phoneNumber).toBe(null);
+            });
+
+            it('should allow the service account to change its name', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.updateUserInfo({
+                    userId: 'serviceUser',
+                    sessionKey,
+                    update: {
+                        name: 'New Name',
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                });
+
+                const user = await store.findUser('serviceUser');
+                expect(user.name).toBe('New Name');
+            });
+
+            it('should not allow the service account to register a WebAuthn authenticator', async () => {
+                const result = await controller.requestWebAuthnRegistration({
+                    userId: 'serviceUser',
+                    originOrHost: relyingParty.origin,
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
         });
     });
 

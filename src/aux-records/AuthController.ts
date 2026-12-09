@@ -221,6 +221,7 @@ export class AuthController {
     private _config: ConfigurationStore;
     private _privoClient: PrivoClientInterface = null;
     private _genericOpenIDClient: GenericOpenIDClientInterface = null;
+    private _serviceAccountKeyIds: Set<string> = new Set();
     private _webAuthNRelyingParties: RelyingParty[];
     private _privoEnabled: boolean;
 
@@ -292,6 +293,202 @@ export class AuthController {
      */
     set genericOpenIDClient(value: GenericOpenIDClientInterface) {
         this._genericOpenIDClient = value;
+    }
+
+    /**
+     * Gets the IDs of the service account keys that are currently configured.
+     * Sessions that were issued with a key that is not in this set are not valid.
+     */
+    get serviceAccountKeyIds(): ReadonlySet<string> {
+        return this._serviceAccountKeyIds;
+    }
+
+    /**
+     * Sets the IDs of the service account keys that are currently configured.
+     * Sessions that were issued with a key that is not in this set are not valid.
+     */
+    set serviceAccountKeyIds(value: Iterable<string> | null) {
+        this._serviceAccountKeyIds = new Set(value ?? []);
+    }
+
+    /**
+     * Determines whether the given session was issued with a service account key that has since been removed.
+     * @param session The session.
+     */
+    private _isServiceAccountKeyRemoved(session: AuthSession): boolean {
+        return (
+            !!session.serviceAccountKeyId &&
+            !this._serviceAccountKeyIds.has(session.serviceAccountKeyId)
+        );
+    }
+
+    /**
+     * Creates a new service account.
+     *
+     * Service accounts are regular users. They never have a system role, so they can only access the data that
+     * they have been given permission to (e.g. by being added as a member of a studio).
+     *
+     * This method does not do any authorization checks.
+     * Callers must verify that the request was made by the given service before calling it (see ServiceAccountController).
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async createServiceAccount(
+        request: CreateServiceAccountRequest
+    ): Promise<CreateServiceAccountResult> {
+        try {
+            if (
+                typeof request.serviceId !== 'string' ||
+                request.serviceId === ''
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The serviceId must be a non-empty string.',
+                };
+            }
+            if (typeof request.name !== 'string' || request.name === '') {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The name must be a non-empty string.',
+                };
+            }
+
+            const newUser: AuthUser = {
+                id: uuid(),
+                name: request.name,
+                email: null,
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                isServiceAccount: true,
+                serviceAccountServiceId: request.serviceId,
+            };
+
+            const result = await this._store.saveNewUser(newUser);
+            if (result.success === false) {
+                return result;
+            }
+
+            return {
+                success: true,
+                userId: newUser.id,
+            };
+        } catch (err) {
+            const span = trace.getActiveSpan();
+            span?.recordException(err);
+            span?.setStatus({ code: SpanStatusCode.ERROR });
+
+            console.error(
+                '[AuthController] Error occurred while creating service account',
+                err
+            );
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage: 'A server error occurred.',
+            };
+        }
+    }
+
+    /**
+     * Issues a short-lived, revocable session for the given service account.
+     *
+     * This method checks that the user is a service account that belongs to the given service, but it does not
+     * verify that the request was made by that service.
+     * Callers must verify that before calling it (see ServiceAccountController).
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async issueServiceAccountSession(
+        request: IssueServiceAccountSessionRequest
+    ): Promise<IssueServiceAccountSessionResult> {
+        try {
+            if (
+                typeof request.serviceId !== 'string' ||
+                request.serviceId === '' ||
+                typeof request.keyId !== 'string' ||
+                request.keyId === ''
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The serviceId and keyId must be non-empty strings.',
+                };
+            }
+            if (
+                typeof request.lifetimeMs !== 'number' ||
+                !Number.isFinite(request.lifetimeMs) ||
+                request.lifetimeMs <= 0
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The lifetimeMs must be a positive number.',
+                };
+            }
+
+            const user =
+                typeof request.userId === 'string' && request.userId !== ''
+                    ? await this._store.findUser(request.userId)
+                    : null;
+
+            if (
+                !user ||
+                user.isServiceAccount !== true ||
+                user.serviceAccountServiceId !== request.serviceId
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to issue a session for this user.',
+                };
+            }
+
+            if (user.banTimeMs > 0) {
+                return {
+                    success: false,
+                    errorCode: 'user_is_banned',
+                    errorMessage: 'The user has been banned.',
+                    banReason: user.banReason,
+                };
+            }
+
+            const { info } = await this._issueSession({
+                userId: user.id,
+                lifetimeMs: request.lifetimeMs,
+                ipAddress: request.ipAddress,
+                revocable: true,
+                serviceAccountKeyId: request.keyId,
+            });
+
+            return {
+                success: true,
+                userId: info.userId,
+                sessionKey: info.sessionKey,
+                connectionKey: info.connectionKey,
+                expireTimeMs: info.expireTimeMs as number,
+            };
+        } catch (err) {
+            const span = trace.getActiveSpan();
+            span?.recordException(err);
+            span?.setStatus({ code: SpanStatusCode.ERROR });
+
+            console.error(
+                '[AuthController] Error occurred while issuing a service account session',
+                err
+            );
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage: 'A server error occurred.',
+            };
+        }
     }
 
     @traced(TRACE_NAME)
@@ -2331,6 +2528,15 @@ export class AuthController {
                 };
             }
 
+            if (user.isServiceAccount) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service accounts cannot register WebAuthn authenticators.',
+                };
+            }
+
             const authenticators = await this._store.listUserAuthenticators(
                 user.id
             );
@@ -2886,6 +3092,17 @@ export class AuthController {
                 };
             }
 
+            if (this._isServiceAccountKeyRemoved(session)) {
+                console.log(
+                    '[AuthController] [validateSessionKey] Session was issued with a service account key that is no longer configured.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'invalid_key',
+                    errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                };
+            }
+
             const userInfo = await this._store.findUser(userId);
 
             if (!userInfo) {
@@ -2934,7 +3151,11 @@ export class AuthController {
                 subscriptionId: subscriptionId ?? undefined,
                 subscriptionTier: subscriptionTier ?? undefined,
                 privacyFeatures: userInfo.privacyFeatures,
-                role: userInfo.role,
+                // Service accounts never have a system role.
+                role: userInfo.isServiceAccount ? 'none' : userInfo.role,
+                ...(userInfo.isServiceAccount
+                    ? { isServiceAccount: true }
+                    : {}),
             };
         } catch (err) {
             const span = trace.getActiveSpan();
@@ -3038,6 +3259,17 @@ export class AuthController {
                     success: false,
                     errorCode: 'session_expired',
                     errorMessage: 'The session has expired.',
+                };
+            }
+
+            if (this._isServiceAccountKeyRemoved(session)) {
+                console.log(
+                    '[AuthController] [validateConnectionToken] Session was issued with a service account key that is no longer configured.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'invalid_token',
+                    errorMessage: INVALID_TOKEN_ERROR_MESSAGE,
                 };
             }
 
@@ -3351,6 +3583,18 @@ export class AuthController {
                     success: false,
                     errorCode: 'invalid_key',
                     errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                };
+            }
+
+            if (keyResult.isServiceAccount || session.serviceAccountKeyId) {
+                console.log(
+                    '[AuthController] [replaceSession] Service account sessions cannot be replaced.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service account sessions cannot be replaced. Use issueServiceAccountSession to get a new session.',
                 };
             }
 
@@ -3836,6 +4080,19 @@ export class AuthController {
                 throw new Error(
                     'Unable to find user even though a valid session key was presented!'
                 );
+            }
+
+            if (
+                user.isServiceAccount &&
+                (request.update.email !== undefined ||
+                    request.update.phoneNumber !== undefined)
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service accounts cannot have an email address or phone number.',
+                };
             }
 
             const cleaned = cleanupObject({
@@ -4688,6 +4945,111 @@ export interface CreateAccountFailure {
     issues?: ZodIssue[];
 }
 
+export interface CreateServiceAccountRequest {
+    /**
+     * The ID of the service that is creating the account.
+     * Must have been verified by the caller.
+     */
+    serviceId: string;
+
+    /**
+     * The display name of the account.
+     */
+    name: string;
+}
+
+export type CreateServiceAccountResult =
+    | CreateServiceAccountSuccess
+    | CreateServiceAccountFailure;
+
+export interface CreateServiceAccountSuccess {
+    success: true;
+
+    /**
+     * The ID of the service account that was created.
+     */
+    userId: string;
+}
+
+export interface CreateServiceAccountFailure {
+    success: false;
+    errorCode:
+        | 'unacceptable_request'
+        | NotSupportedError
+        | SaveNewUserFailure['errorCode']
+        | ServerError;
+    errorMessage: string;
+}
+
+export interface IssueServiceAccountSessionRequest {
+    /**
+     * The ID of the service account that the session should be issued for.
+     */
+    userId: string;
+
+    /**
+     * The ID of the service that is requesting the session.
+     * Must have been verified by the caller.
+     */
+    serviceId: string;
+
+    /**
+     * The ID of the key that the request was signed with.
+     * Must have been verified by the caller.
+     */
+    keyId: string;
+
+    /**
+     * The lifetime of the session in miliseconds.
+     */
+    lifetimeMs: number;
+
+    /**
+     * The IP address that the request was made from.
+     */
+    ipAddress: string | null;
+}
+
+export type IssueServiceAccountSessionResult =
+    | IssueServiceAccountSessionSuccess
+    | IssueServiceAccountSessionFailure;
+
+export interface IssueServiceAccountSessionSuccess {
+    success: true;
+
+    /**
+     * The ID of the service account.
+     */
+    userId: string;
+
+    /**
+     * The session key.
+     */
+    sessionKey: string;
+
+    /**
+     * The connection key.
+     */
+    connectionKey: string;
+
+    /**
+     * The unix time in miliseconds that the session expires at.
+     */
+    expireTimeMs: number;
+}
+
+export interface IssueServiceAccountSessionFailure {
+    success: false;
+    errorCode:
+        | 'unacceptable_request'
+        | 'user_is_banned'
+        | NotAuthorizedError
+        | NotSupportedError
+        | ServerError;
+    errorMessage: string;
+    banReason?: AuthUser['banReason'];
+}
+
 export interface LoginRequest {
     /**
      * The address that the login is for.
@@ -4893,6 +5255,12 @@ export interface ValidateSessionKeySuccess {
      * The role of the user.
      */
     role?: UserRole;
+
+    /**
+     * Whether the user is a service account.
+     * Only included when true.
+     */
+    isServiceAccount?: boolean;
 }
 
 export interface ValidateSessionKeyFailure {
@@ -5158,6 +5526,7 @@ export interface ReplaceSessionFailure {
     errorCode:
         | 'unacceptable_session_key'
         | 'unacceptable_ip_address'
+        | NotAuthorizedError
         | ValidateSessionKeyFailure['errorCode']
         | ServerError;
     errorMessage: string;
@@ -5356,6 +5725,7 @@ export interface UpdateUserInfoFailure {
     errorCode:
         | 'unacceptable_user_id'
         | 'unacceptable_update'
+        | NotAuthorizedError
         | ValidateSessionKeyFailure['errorCode']
         | ServerError;
     errorMessage: string;
@@ -5471,6 +5841,7 @@ export interface RequestWebAuthnRegistrationFailure {
         | ServerError
         | NotLoggedInError
         | NotSupportedError
+        | NotAuthorizedError
         | 'invalid_origin';
     errorMessage: string;
 }

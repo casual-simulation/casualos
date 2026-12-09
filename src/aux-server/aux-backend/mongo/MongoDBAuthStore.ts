@@ -698,6 +698,8 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     privo2ConsentId: user.privo2ConsentId,
                     privoParentServiceId: user.privoParentServiceId,
                     role: user.role,
+                    isServiceAccount: user.isServiceAccount,
+                    serviceAccountServiceId: user.serviceAccountServiceId,
                 },
             },
             {
@@ -745,6 +747,8 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
             privo2ConsentId: user.privo2ConsentId,
             privoParentServiceId: user.privoParentServiceId,
             role: user.role,
+            isServiceAccount: user.isServiceAccount,
+            serviceAccountServiceId: user.serviceAccountServiceId,
         });
 
         return {
@@ -880,6 +884,7 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     nextSessionId: session.nextSessionId,
                     ipAddress: session.ipAddress,
                     connectionSecret: session.connectionSecret,
+                    serviceAccountKeyId: session.serviceAccountKeyId,
                 },
             },
             {
@@ -1570,6 +1575,9 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     phoneNumber: user.phoneNumber,
                     privoServiceId: user.privoServiceId,
                     privo2ServiceId: user.privo2ServiceId,
+                    ...(user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             });
         }
@@ -1645,6 +1653,8 @@ export interface MongoDBAuthUser {
 
     privacyFeatures?: PrivacyFeatures;
     role?: UserRole;
+    isServiceAccount?: boolean | null;
+    serviceAccountServiceId?: string | null;
 }
 
 export interface MongoDBUserAuthenticator extends AuthUserAuthenticator {
@@ -1736,6 +1746,11 @@ export interface MongoDBAuthSession {
      * The IP Address that the session was granted to.
      */
     ipAddress: string;
+
+    /**
+     * The ID of the service account key that issued the session.
+     */
+    serviceAccountKeyId?: string | null;
 }
 
 /**

@@ -754,6 +754,7 @@ export class PrismaRecordsStore implements RecordsStore {
                         phoneNumber: true,
                         privoServiceId: true,
                         privo2ServiceId: true,
+                        isServiceAccount: true,
                     },
                 },
                 role: true,
@@ -786,6 +787,9 @@ export class PrismaRecordsStore implements RecordsStore {
                     phoneNumber: a.user.phoneNumber,
                     privoServiceId: a.user.privoServiceId,
                     privo2ServiceId: a.user.privo2ServiceId,
+                    ...(a.user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             };
 

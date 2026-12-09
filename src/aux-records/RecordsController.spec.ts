@@ -3864,6 +3864,49 @@ describe('RecordsController', () => {
             });
         });
 
+        it('should mark service accounts', async () => {
+            await store.saveNewUser({
+                id: 'serviceUserId',
+                name: 'My Importer',
+                email: null,
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                isServiceAccount: true,
+                serviceAccountServiceId: 'service1',
+            });
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: 'serviceUserId',
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            for (let viewer of ['userId', 'userId2']) {
+                const result = await manager.listStudioMembers(
+                    studioId,
+                    viewer
+                );
+
+                expect(result.success).toBe(true);
+                const members = (result as any).members as any[];
+                const serviceMember = members.find(
+                    (m) => m.userId === 'serviceUserId'
+                );
+                expect(serviceMember.user).toMatchObject({
+                    id: 'serviceUserId',
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                });
+
+                for (let m of members) {
+                    if (m.userId !== 'serviceUserId') {
+                        expect(m.user).not.toHaveProperty('isServiceAccount');
+                    }
+                }
+            }
+        });
+
         it('should list the users in the studio that the admin has access to', async () => {
             const result = await manager.listStudioMembers(studioId, 'userId');
 

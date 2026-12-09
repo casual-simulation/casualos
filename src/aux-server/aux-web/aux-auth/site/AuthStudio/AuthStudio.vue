@@ -32,7 +32,12 @@
                 </md-table-row>
 
                 <md-table-row v-for="member of members" :key="member.userId">
-                    <md-table-cell>{{ member.user.name || member.user.email }}</md-table-cell>
+                    <md-table-cell
+                        >{{ member.user.name || member.user.email }}
+                        <span v-if="member.user.isServiceAccount" class="service-account-label"
+                            >(service account)</span
+                        ></md-table-cell
+                    >
                     <md-table-cell>{{
                         member.user.email || member.user.phoneNumber || member.user.displayName
                     }}</md-table-cell>

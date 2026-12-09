@@ -115,6 +115,19 @@
             reverse_proxy app:3002
         }
         ```
+-   Added service accounts, which let trusted backend services create regular user accounts and get short-lived sessions for them ([#940](https://github.com/casual-simulation/casualos/issues/940)).
+    -   Service accounts are regular users. They never have a system role (`superUser`, `system` or `moderator`), so they can only access what they are given permission to, for example by being added as a member of a studio.
+    -   Requests are authorized by ed25519 signatures. The service keeps its private key, and the server config only holds public keys, so the server can verify requests but can never make one.
+    -   Added the `createServiceAccount` (`POST /api/v2/serviceAccounts`) and `issueServiceAccountSession` (`POST /api/v2/serviceAccounts/sessions`) procedures. Both are signed with the `X-CasualOS-Key-Id`, `X-CasualOS-Timestamp` and `X-CasualOS-Signature` headers, need no session key, and are open to any origin.
+        -   The signed message is the UTF-8 bytes of `casualos-service-request-v1`, the audience, the key ID, the procedure name, the timestamp and the raw request body, joined with `\n`.
+        -   Requests are rejected when the timestamp is more than `maxClockSkewMs` (default 5 minutes) from the server's clock (`request_expired`), when the signature is missing or invalid (`invalid_signature`), or when their `requestId` was already used (`request_replayed`).
+    -   Service account sessions expire after `sessionLifetimeMs` (default 1 hour, at most 24 hours) and are revocable. They can't be replaced with `replaceSession`; services ask for a new session instead.
+    -   A key can only issue sessions for the service accounts of its own service. Removing a key from the config immediately rejects requests signed with it and the sessions that were issued with it.
+    -   Service accounts can't register WebAuthn authenticators, set an email address or phone number, or purchase subscriptions. Studio member lists mark them with `isServiceAccount: true`.
+    -   Added the `serviceAccounts` server config section (`audience`, `keys[]` with `keyId`, `serviceId`, `publicKey` and optional `allowedIpAddresses`, `maxClockSkewMs`, and `sessionLifetimeMs`). Request IDs are stored in Redis when it is configured.
+    -   Added the `casualos service-key generate` and `casualos service-key public-key` CLI commands for creating service keys.
+    -   Added `getPublicKeyV1()`, `verifyWithPublicKeyV1()`, `decryptPrivateKeyV1()` and `signWithPrivateKeyV1()` to `@casual-simulation/crypto`.
+    -   Added the `isServiceAccount` and `serviceAccountServiceId` columns to the `User` table and the `serviceAccountKeyId` column to the `AuthSession` table (with migrations for CockroachDB and SQLite).
 
 ### :bug: Bug Fixes
 
