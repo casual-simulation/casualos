@@ -1,6 +1,6 @@
 {
     "name": "@casual-simulation/crypto",
-    "version": "4.0.5",
+    "version": "4.2.8-alpha.48412802748",
     "description": "Crypto helpers used by AUX",
     "keywords": [
         "cryptography",
