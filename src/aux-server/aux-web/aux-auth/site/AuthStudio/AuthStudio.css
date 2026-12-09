@@ -93,3 +93,8 @@ h2 {
     display: inline-block;
     width: 80px;
 }
+
+.service-account-label {
+    opacity: 0.7;
+    font-style: italic;
+}

@@ -1318,6 +1318,9 @@ export class MemoryStore
                     phoneNumber: user.phoneNumber,
                     privoServiceId: user.privoServiceId,
                     privo2ServiceId: user.privo2ServiceId,
+                    ...(user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             });
         }

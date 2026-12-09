@@ -589,6 +589,21 @@ export interface AuthUser {
     role?: UserRole;
 
     /**
+     * Whether this user is a service account.
+     *
+     * Service accounts are regular users (they never have a system role) that are created by trusted
+     * backend services through the createServiceAccount procedure.
+     * They are not able to login with email/SMS/WebAuthn/OpenID and can only get sessions through the issueServiceAccountSession procedure.
+     */
+    isServiceAccount?: boolean | null;
+
+    /**
+     * The ID of the service that created this service account.
+     * Only the keys of this service are able to issue sessions for the account.
+     */
+    serviceAccountServiceId?: string | null;
+
+    /**
      * The rate at which the user is requesting payment (null if not yet specified)
      */
     requestedRate?: number | null;
@@ -967,6 +982,13 @@ export interface AuthSession {
      * Default is true.
      */
     revocable?: boolean;
+
+    /**
+     * The ID of the service account key that was used to issue this session.
+     * If the key is removed from the server's configuration, then the session will no longer be valid.
+     * Null or undefined for sessions that were not issued to a service account.
+     */
+    serviceAccountKeyId?: string | null;
 }
 
 /**

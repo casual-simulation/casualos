@@ -1070,6 +1070,25 @@ Object {
     Object {
       "http": Object {
         "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
         "path": "/api/v2/ai/sloyd/model",
       },
       "inputs": Object {
@@ -3806,6 +3825,25 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -14232,6 +14270,25 @@ Object {
     Object {
       "http": Object {
         "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
         "path": "/api/v2/ai/sloyd/model",
       },
       "inputs": Object {
@@ -16968,6 +17025,25 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
     },
     Object {
       "http": Object {

@@ -2497,6 +2497,9 @@ export class RecordsController {
                                 name: m.user.name,
                                 email: m.user.email,
                                 phoneNumber: m.user.phoneNumber,
+                                ...(m.user.isServiceAccount
+                                    ? { isServiceAccount: true }
+                                    : {}),
                             },
                         };
                     }
@@ -2517,6 +2520,9 @@ export class RecordsController {
                             email: m.user.email,
                             phoneNumber: m.user.phoneNumber,
                             displayName: m.user.displayName,
+                            ...(m.user.isServiceAccount
+                                ? { isServiceAccount: true }
+                                : {}),
                         },
                     })),
                 };
@@ -2533,6 +2539,9 @@ export class RecordsController {
                         id: m.user.id,
                         name: m.user.name,
                         displayName: m.user.displayName,
+                        ...(m.user.isServiceAccount
+                            ? { isServiceAccount: true }
+                            : {}),
                     },
                 })),
             };
@@ -3340,6 +3349,12 @@ export interface ListedStudioMemberUser {
     email?: string;
     phoneNumber?: string;
     displayName?: string;
+
+    /**
+     * Whether the user is a service account.
+     * Only included when true.
+     */
+    isServiceAccount?: boolean;
 }
 
 export interface ListStudioMembersFailure {

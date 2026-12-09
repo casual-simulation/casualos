@@ -30,6 +30,7 @@ import type {
     WebsocketMessenger,
     TemporaryInstRecordsStore,
     MultiCache,
+    ServiceAccountNonceStore,
     ModerationStore,
     RelyingParty,
     ServerConfig,
@@ -58,6 +59,8 @@ import {
 } from '@casual-simulation/aux-records';
 import {
     AuthController,
+    ServiceAccountController,
+    MemoryServiceAccountNonceStore,
     DataRecordsController,
     EventRecordsController,
     FileRecordsController,
@@ -156,6 +159,7 @@ import { Subscription } from 'rxjs';
 import { WSWebsocketMessenger } from '../ws/WSWebsocketMessenger';
 import { PrismaInstRecordsStore } from '../prisma/PrismaInstRecordsStore';
 import { RedisMultiCache } from '../redis/RedisMultiCache';
+import { RedisServiceAccountNonceStore } from '../redis/RedisServiceAccountNonceStore';
 import { Privo2Client } from '@casual-simulation/aux-records/Privo2Client';
 import { PrivoClient } from '@casual-simulation/aux-records/PrivoClient';
 import { PrismaPrivoStore } from '../prisma/PrismaPrivoStore';
@@ -348,6 +352,10 @@ export class ServerBuilder implements SubscriptionLike {
     private _authStore: AuthStore;
     private _authMessenger: AuthMessenger;
     private _authController: AuthController;
+    private _serviceAccountsConfig: ServerConfig['serviceAccounts'] | null =
+        null;
+    private _serviceAccountNonceStore: ServiceAccountNonceStore | null = null;
+    private _serviceAccountController: ServiceAccountController | null = null;
     private _relyingParties: RelyingParty[];
 
     private _recordsStore: RecordsStore;
@@ -1222,6 +1230,35 @@ export class ServerBuilder implements SubscriptionLike {
     useAllowedAccountOrigins(origins: Set<string>): this {
         console.log('[ServerBuilder] Using account origins:', origins);
         this._allowedAccountOrigins = origins;
+        return this;
+    }
+
+    /**
+     * Enables service accounts.
+     * Trusted backend services can then create service accounts and get short-lived sessions for them by signing requests with their ed25519 keys.
+     * @param options The options to use.
+     */
+    useServiceAccounts(
+        options: Pick<ServerConfig, 'serviceAccounts' | 'redis'> = this._options
+    ): this {
+        console.log('[ServerBuilder] Using service accounts.');
+        if (!options.serviceAccounts) {
+            throw new Error('Service account options must be provided.');
+        }
+        this._serviceAccountsConfig = options.serviceAccounts;
+
+        if (options.redis && options.redis.cacheNamespace) {
+            this._serviceAccountNonceStore = new RedisServiceAccountNonceStore(
+                this._ensureRedisCaches(options),
+                `${options.redis.cacheNamespace}/serviceAccountRequests`
+            );
+        } else {
+            console.warn(
+                '[ServerBuilder] Redis is not configured. Service account request IDs will be remembered in memory, which only prevents replayed requests when a single server process is used.'
+            );
+            this._serviceAccountNonceStore =
+                new MemoryServiceAccountNonceStore();
+        }
         return this;
     }
 
@@ -2410,6 +2447,15 @@ export class ServerBuilder implements SubscriptionLike {
             this._genericOpenIDClient,
             this._privo2Client
         );
+        if (this._serviceAccountsConfig) {
+            this._serviceAccountController = new ServiceAccountController({
+                config: this._serviceAccountsConfig,
+                auth: this._authController,
+                nonceStore:
+                    this._serviceAccountNonceStore ??
+                    new MemoryServiceAccountNonceStore(),
+            });
+        }
         this._recordsController = new RecordsController({
             store: this._recordsStore,
             auth: this._authStore,
@@ -2656,6 +2702,7 @@ export class ServerBuilder implements SubscriptionLike {
             viewTemplateRenderer: this._viewTemplateRenderer,
             linkPreviewController: this._linkPreviewController,
             sharedPermissionsController: this._sharedPermissionsController,
+            serviceAccountController: this._serviceAccountController,
         });
 
         const buildReturn: BuildReturn = {
