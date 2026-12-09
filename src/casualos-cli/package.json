@@ -35,10 +35,11 @@
         "access": "public"
     },
     "dependencies": {
-        "@casual-simulation/aux-common": "^4.2.8-alpha.48170752103",
-        "@casual-simulation/aux-records": "^4.2.8-alpha.48170752103",
-        "@casual-simulation/aux-runtime": "^4.2.8-alpha.48170752103",
-        "@casual-simulation/aux-vm": "^4.2.8-alpha.48170752103",
+        "@casual-simulation/aux-common": "^4.2.7",
+        "@casual-simulation/crypto": "^4.0.5",
+        "@casual-simulation/aux-records": "^4.2.7",
+        "@casual-simulation/aux-runtime": "^4.2.7",
+        "@casual-simulation/aux-vm": "^4.2.7",
         "@octokit/app": "^15.1.0",
         "@octokit/auth-oauth-device": "^7.1.1",
         "@octokit/core": "^6.1.2",

@@ -23,6 +23,13 @@ import { Mime } from 'mime';
 import { createRecordsClient } from '@casual-simulation/aux-records/RecordsClient';
 
 import { askForInputs, onState } from './schema';
+import {
+    formatServiceKeyInstructions,
+    generateServiceKey,
+    MIN_SERVICE_KEY_PASSPHRASE_LENGTH,
+    validateServiceKeyPassphrase,
+} from './service-key';
+import { getPublicKeyV1 } from '@casual-simulation/crypto';
 import repl from 'node:repl';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -851,6 +858,116 @@ program
             console.error(result.error.toString());
             process.exit(1);
         }
+    });
+
+const serviceKey = program
+    .command('service-key')
+    .description(
+        'Manage the ed25519 keys that backend services use to sign service account requests.'
+    );
+
+serviceKey
+    .command('generate')
+    .option('--service-id <serviceId>', 'The ID of the service.')
+    .option(
+        '--key-id <keyId>',
+        'The ID of the key. Defaults to <serviceId>-<year>-<month>.'
+    )
+    .option(
+        '--passphrase-env <name>',
+        'The name of an environment variable that contains the passphrase. If omitted, then you will be asked for one.'
+    )
+    .description(
+        'Generate a keypair for a backend service. The private key stays with the service; only the public key goes in the CasualOS server config.'
+    )
+    .action(async (options) => {
+        let serviceId: string = options.serviceId;
+        if (!serviceId) {
+            const response = await prompts({
+                type: 'text',
+                name: 'serviceId',
+                message: 'Enter the ID of the service (e.g. "seed-bible").',
+                validate: (value: string) =>
+                    !!value && value.length <= 100
+                        ? true
+                        : 'The service ID must be 1-100 characters.',
+            });
+            serviceId = response.serviceId;
+        }
+        if (!serviceId) {
+            console.error('A service ID is required.');
+            process.exit(1);
+        }
+
+        const now = new Date();
+        const defaultKeyId = `${serviceId}-${now.getUTCFullYear()}-${String(
+            now.getUTCMonth() + 1
+        ).padStart(2, '0')}`;
+        const keyId: string = options.keyId ?? defaultKeyId;
+
+        let passphrase: string;
+        if (options.passphraseEnv) {
+            passphrase = process.env[options.passphraseEnv];
+        } else {
+            const response = await prompts([
+                {
+                    type: 'password',
+                    name: 'passphrase',
+                    message: `Enter a passphrase to encrypt the private key (at least ${MIN_SERVICE_KEY_PASSPHRASE_LENGTH} characters).`,
+                    validate: (value: string) =>
+                        validateServiceKeyPassphrase(value) ?? true,
+                },
+                {
+                    type: 'password',
+                    name: 'confirm',
+                    message: 'Enter the passphrase again.',
+                },
+            ]);
+            if (response.passphrase !== response.confirm) {
+                console.error('The passphrases do not match.');
+                process.exit(1);
+            }
+            passphrase = response.passphrase;
+        }
+
+        const error = validateServiceKeyPassphrase(passphrase);
+        if (error) {
+            console.error(error);
+            process.exit(1);
+        }
+
+        const key = generateServiceKey(passphrase);
+        console.log(formatServiceKeyInstructions(key, keyId, serviceId));
+    });
+
+serviceKey
+    .command('public-key')
+    .option(
+        '--keypair-env <name>',
+        'The name of an environment variable that contains the "vK1" keypair. If omitted, then you will be asked for it.'
+    )
+    .description(
+        'Print the "vPK1" public key of an existing "vK1" service keypair.'
+    )
+    .action(async (options) => {
+        let keypair: string;
+        if (options.keypairEnv) {
+            keypair = process.env[options.keypairEnv];
+        } else {
+            const response = await prompts({
+                type: 'password',
+                name: 'keypair',
+                message: 'Enter the "vK1" keypair.',
+            });
+            keypair = response.keypair;
+        }
+
+        const publicKey = getPublicKeyV1(keypair);
+        if (!publicKey) {
+            console.error('The keypair is not a valid "vK1" keypair.');
+            process.exit(1);
+        }
+        console.log(publicKey);
     });
 
 program

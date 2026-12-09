@@ -36,6 +36,7 @@ import type {
     StripeRequirementsStatus,
     CustomDomain,
     CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from '@casual-simulation/aux-records';
 import {
@@ -46,10 +47,10 @@ import {
 } from '@casual-simulation/aux-records';
 import type {
     PrismaClient,
-    Prisma,
     Studio as PrismaStudio,
     CustomDomain as PrismaCustomDomain,
 } from './generated';
+import { Prisma } from './generated';
 import { convertToDate, convertToMillis } from './Utils';
 import { traced } from '@casual-simulation/aux-records/tracing/TracingDecorators';
 import type z from 'zod';
@@ -212,6 +213,22 @@ export class PrismaRecordsStore implements RecordsStore {
         });
     }
 
+    async updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
+        await this._client.customDomain.updateMany({
+            where: {
+                id: domainId,
+            },
+            data: {
+                appConfig: appConfig
+                    ? (appConfig as Prisma.InputJsonObject)
+                    : Prisma.DbNull,
+            },
+        });
+    }
+
     private _convertToCustomDomain(domain: PrismaCustomDomain): CustomDomain {
         return {
             id: domain.id,
@@ -222,6 +239,7 @@ export class PrismaRecordsStore implements RecordsStore {
             expectedHostName: domain.expectedHostName,
             lastCheckedAtMs: domain.lastCheckedAt?.getTime() ?? null,
             consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: (domain.appConfig as CustomDomainAppConfig) ?? null,
         };
     }
 
@@ -754,6 +772,7 @@ export class PrismaRecordsStore implements RecordsStore {
                         phoneNumber: true,
                         privoServiceId: true,
                         privo2ServiceId: true,
+                        isServiceAccount: true,
                     },
                 },
                 role: true,
@@ -786,6 +805,9 @@ export class PrismaRecordsStore implements RecordsStore {
                     phoneNumber: a.user.phoneNumber,
                     privoServiceId: a.user.privoServiceId,
                     privo2ServiceId: a.user.privo2ServiceId,
+                    ...(a.user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             };
 

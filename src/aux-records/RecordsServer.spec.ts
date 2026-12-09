@@ -63,7 +63,13 @@ import { EventRecordsController } from './EventRecordsController';
 import { DataRecordsController } from './DataRecordsController';
 import type { DataRecordsStore } from './DataRecordsStore';
 import { FileRecordsController } from './FileRecordsController';
-import { getHash } from '@casual-simulation/crypto';
+import {
+    getHash,
+    decryptPrivateKeyV1,
+    getPublicKeyV1,
+    keypair,
+    signWithPrivateKeyV1,
+} from '@casual-simulation/crypto';
 import type { FulfillCheckoutSessionSuccess } from './SubscriptionController';
 import { SubscriptionController } from './SubscriptionController';
 import type { StripeInterface } from './StripeInterface';
@@ -254,6 +260,11 @@ import {
 import type { DomainNameValidator } from './dns';
 import { WEB_MANIFEST_SCHEMA } from '@casual-simulation/aux-common/common/WebManifest';
 import { METADATA_KEY } from './ConfigurationStore';
+import {
+    formatServiceRequestMessage,
+    MemoryServiceAccountNonceStore,
+    ServiceAccountController,
+} from './ServiceAccountController';
 
 jest.setTimeout(10000); // 10 seconds
 
@@ -445,6 +456,7 @@ describe('RecordsServer', () => {
 
     let policyController: PolicyController;
     let sharedPermissionsController: SharedPermissionsController;
+    let serviceAccountController: ServiceAccountController;
     let webhookController: WebhookRecordsController;
     let webhookStore: MemoryWebhookRecordsStore;
     let proxyController: ProxyController;
@@ -566,6 +578,10 @@ describe('RecordsServer', () => {
     };
 
     const accountOrigin = 'https://account-origin.com';
+    const serviceAudience = 'https://api.example.com';
+    // Generating keypairs is slow (scrypt), so only do it once.
+    const serviceKeypair = keypair('password');
+    const serviceSecretKey = decryptPrivateKeyV1(serviceKeypair, 'password');
     const apiOrigin = 'https://api-origin.com';
     const recordName = 'testRecord';
     let privoClient: PrivoClientInterface;
@@ -723,6 +739,20 @@ describe('RecordsServer', () => {
             policyController,
             store
         );
+        serviceAccountController = new ServiceAccountController({
+            config: {
+                audience: serviceAudience,
+                keys: [
+                    {
+                        keyId: 'key1',
+                        serviceId: 'service1',
+                        publicKey: getPublicKeyV1(serviceKeypair),
+                    },
+                ],
+            },
+            auth: authController,
+            nonceStore: new MemoryServiceAccountNonceStore(),
+        });
 
         eventsController = new EventRecordsController({
             config: store,
@@ -1067,6 +1097,7 @@ describe('RecordsServer', () => {
             viewTemplateRenderer: viewTemplateRenderer,
             linkPreviewController,
             sharedPermissionsController,
+            serviceAccountController,
         });
         defaultHeaders = {
             origin: 'test.com',
@@ -3738,6 +3769,285 @@ describe('RecordsServer', () => {
             httpPost('/api/v2/replaceSession', '', authenticatedHeaders)
         );
         testRateLimit('POST', `/api/v2/replaceSession`, () => '');
+    });
+
+    describe('service accounts', () => {
+        const serviceNow = 1_000_000_000;
+
+        function signedHeaders(
+            procedure: string,
+            body: string,
+            options: { keyId?: string; secretKey?: Uint8Array } = {}
+        ): GenericHttpHeaders {
+            const keyId = options.keyId ?? 'key1';
+            const timestamp = String(serviceNow);
+            return {
+                'content-type': 'application/json',
+                'x-casualos-key-id': keyId,
+                'x-casualos-timestamp': timestamp,
+                'x-casualos-signature': signWithPrivateKeyV1(
+                    options.secretKey ?? serviceSecretKey,
+                    formatServiceRequestMessage({
+                        audience: serviceAudience,
+                        keyId,
+                        procedure,
+                        timestamp,
+                        body,
+                    })
+                ),
+            };
+        }
+
+        beforeEach(() => {
+            serviceAccountController.now = () => serviceNow;
+        });
+
+        describe('POST /api/v2/serviceAccounts', () => {
+            it('should create a service account when the request is signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+
+                const user = await store.findUser(data.userId);
+                expect(user).toMatchObject({
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+                expect(user.role).toBeUndefined();
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'createServiceAccount',
+                    { name: 'My Importer', requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'createServiceAccount',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+            });
+
+            it('should not require a session key', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+                expect(headers.authorization).toBeUndefined();
+
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+
+                expect(result.statusCode).toBe(200);
+            });
+
+            it('should return 401 when the request is not signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: false,
+                    errorCode: 'invalid_signature',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not accept a super user session key instead of a signature', async () => {
+                const user = await store.findUser(userId);
+                await store.saveUser({
+                    ...user,
+                    role: 'superUser',
+                });
+
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should return 409 when the request is replayed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+
+                const first = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(first.statusCode).toBe(200);
+
+                const second = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(second.statusCode).toBe(409);
+                expect(JSON.parse(second.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'request_replayed',
+                });
+            });
+
+            it('should validate the input', async () => {
+                const body = JSON.stringify({
+                    name: '',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(400);
+            });
+        });
+
+        describe('POST /api/v2/serviceAccounts/sessions', () => {
+            let serviceUserId: string;
+
+            beforeEach(async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'create',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+                serviceUserId = JSON.parse(result.body as string).userId;
+            });
+
+            it('should issue a session for the service account', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: serviceUserId,
+                    sessionKey: expect.any(String),
+                    connectionKey: expect.any(String),
+                    expireTimeMs: expect.any(Number),
+                });
+
+                const validation = await authController.validateSessionKey(
+                    data.sessionKey
+                );
+                expect(validation).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                    role: 'none',
+                });
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'issueServiceAccountSession',
+                    { userId: serviceUserId, requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'issueServiceAccountSession',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                });
+            });
+
+            it('should not accept a signature that was made for createServiceAccount', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should not issue sessions for normal users', async () => {
+                const body = JSON.stringify({
+                    userId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(403);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'not_authorized',
+                });
+            });
+        });
     });
 
     describe('POST /api/v2/revokeAllSessions', () => {
@@ -29568,6 +29878,217 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         );
     });
 
+    describe('PUT /api/v2/studios/domains/appConfig', () => {
+        let domainId: string;
+
+        beforeEach(async () => {
+            domainId = 'domain-id';
+
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'test-comid',
+            });
+
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: userId,
+                isPrimaryContact: true,
+                role: 'admin',
+            });
+
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId: 'studioId',
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+        });
+
+        it('should set the app config of the custom domain', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: {
+                            customization: 'recordName.id',
+                        },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({
+                customization: 'recordName.id',
+            });
+        });
+
+        it('should clear the app config when given null', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                abc: 'def',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: null,
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toBeNull();
+        });
+
+        it('should return not_logged_in when the user is not logged in', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 401,
+                body: {
+                    success: false,
+                    errorCode: 'not_logged_in',
+                    errorMessage:
+                        'The user is not logged in. A session key must be provided for this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should return not_authorized if the user is not an admin', async () => {
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: ownerId,
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        authorization: `Bearer ${ownerSessionKey}`,
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 403,
+                body: {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+
+        it('should reject app configs that are not objects', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: [1, 2, 3],
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                    issues: expect.any(Array),
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should reject app configs that are larger than 16 KB', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { value: 'a'.repeat(16 * 1024) },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The app config must be at most 16384 bytes when serialized to JSON.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        testUrl(
+            'account',
+            'PUT',
+            '/api/v2/studios/domains/appConfig',
+            () =>
+                JSON.stringify({
+                    customDomainId: 'domain-id',
+                    appConfig: { abc: 'def' },
+                }),
+            () => authenticatedHeaders
+        );
+    });
+
     describe('GET /api/v2/studios/domains/list', () => {
         beforeEach(async () => {
             await store.addStudio({
@@ -29622,6 +30143,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -29629,6 +30151,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29771,6 +30294,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29821,6 +30345,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -29828,6 +30353,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-3',
@@ -29835,6 +30361,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -30206,6 +30733,35 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                     comId: 'domainComId',
                     displayName: 'Domain Studio',
                     logoUrl: 'https://example.com/logo.png',
+                    appConfig: null,
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it('should include the app config of the custom domain', async () => {
+            await store.updateCustomDomainAppConfig('domain-1', {
+                customization: 'recordName.id',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=customdomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: {
+                        customization: 'recordName.id',
+                    },
                 },
                 headers: corsHeaders('https://some-other-app.com'),
             });

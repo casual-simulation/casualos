@@ -51,6 +51,11 @@ model User {
 
     role String?
 
+    // Whether the user is a service account that was created by a trusted backend service.
+    isServiceAccount Boolean?
+    // The ID of the service that created the service account.
+    serviceAccountServiceId String?
+
     // The Studio that this user logs into.
     // Used to differentiate between users who belong to the primary instance
     // and users who belong to a comId.
@@ -196,6 +201,9 @@ model AuthSession {
     revokeTime Decimal?
 
     revocable  Boolean?
+
+    // The ID of the service account key that issued the session.
+    serviceAccountKeyId String?
 
     requestId String?
     request LoginRequest? @relation(fields: [requestId], references: [requestId])
@@ -1894,6 +1902,11 @@ model CustomDomain {
 
     // The number of verification checks in a row that have failed
     consecutiveFailedChecks Int @default(0)
+
+    // The schema-free JSON app config for the domain.
+    // External apps that run on the domain can use it to store their own settings.
+    // It is public (returned by the domain lookup endpoint) and must not contain secrets.
+    appConfig Json?
 
     createdAt Decimal
     updatedAt Decimal

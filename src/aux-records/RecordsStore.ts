@@ -307,7 +307,26 @@ export interface RecordsStore {
         domainId: string,
         update: CustomDomainVerificationUpdate
     ): Promise<void>;
+
+    /**
+     * Sets the app config for the custom domain with the given ID.
+     * Does nothing if the custom domain does not exist.
+     *
+     * @param domainId The ID of the custom domain.
+     * @param appConfig The app config that should be saved. Null to clear it.
+     */
+    updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void>;
 }
+
+/**
+ * The schema-free JSON object that external apps can use to store per-domain settings.
+ *
+ * App configs are public. They are returned by the domain lookup endpoint and must not contain secrets.
+ */
+export type CustomDomainAppConfig = { [key: string]: unknown };
 
 /**
  * Defines the verification status that should be saved for a custom domain.
@@ -658,6 +677,11 @@ export interface ListedStudioAssignmentUser {
      */
     privoServiceId: string | null;
     privo2ServiceId?: string | null;
+
+    /**
+     * Whether the user is a service account.
+     */
+    isServiceAccount?: boolean | null;
 }
 
 /**
@@ -841,6 +865,14 @@ export interface CustomDomain {
      * Reset to 0 whenever a check succeeds.
      */
     consecutiveFailedChecks?: number | null;
+
+    /**
+     * The app config for the domain.
+     * This is a schema-free JSON object that external apps that run on the domain can use to store their own settings.
+     * It is public and must not contain secrets.
+     * Null or undefined if the domain has no app config.
+     */
+    appConfig?: CustomDomainAppConfig | null;
 }
 
 export type ListedCustomDomain = Pick<
@@ -850,6 +882,7 @@ export type ListedCustomDomain = Pick<
     | 'verified'
     | 'lastCheckedAtMs'
     | 'consecutiveFailedChecks'
+    | 'appConfig'
 >;
 
 export interface CustomDomainWithStudio extends CustomDomain {

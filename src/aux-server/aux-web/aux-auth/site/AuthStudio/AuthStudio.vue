@@ -32,7 +32,12 @@
                 </md-table-row>
 
                 <md-table-row v-for="member of members" :key="member.userId">
-                    <md-table-cell>{{ member.user.name || member.user.email }}</md-table-cell>
+                    <md-table-cell
+                        >{{ member.user.name || member.user.email }}
+                        <span v-if="member.user.isServiceAccount" class="service-account-label"
+                            >(service account)</span
+                        ></md-table-cell
+                    >
                     <md-table-cell>{{
                         member.user.email || member.user.phoneNumber || member.user.displayName
                     }}</md-table-cell>
@@ -698,6 +703,13 @@
                                 </md-button>
                                 <md-button
                                     class="md-icon-button"
+                                    @click="editDomainAppConfig(domain)"
+                                >
+                                    <md-icon>settings</md-icon>
+                                    <md-tooltip>Edit App Config</md-tooltip>
+                                </md-button>
+                                <md-button
+                                    class="md-icon-button"
                                     @click="deleteDomain(domain)"
                                     :disabled="deletingDomain === domain.id"
                                 >
@@ -707,6 +719,45 @@
                             </md-table-cell>
                         </md-table-row>
                     </md-table>
+
+                    <div v-if="editingAppConfigDomain" class="app-config-section">
+                        <h3>App Config for {{ editingAppConfigDomain.domainName }}</h3>
+                        <p>
+                            A JSON object that apps running on this domain can read to get their own
+                            settings. It is returned by the public domain lookup endpoint, so it
+                            <strong>must not contain secrets</strong>. Limited to 16 KB.
+                        </p>
+                        <md-field :class="appConfigFieldClass">
+                            <label>App Config (JSON)</label>
+                            <md-textarea
+                                v-model="appConfigText"
+                                class="app-config-input"
+                                placeholder='{ "key": "value" }'
+                            ></md-textarea>
+                            <span v-if="appConfigError" class="md-error">{{ appConfigError }}</span>
+                        </md-field>
+                        <md-button
+                            class="md-raised md-primary"
+                            @click="saveDomainAppConfig()"
+                            :disabled="savingAppConfig"
+                        >
+                            <md-progress-spinner
+                                v-if="savingAppConfig"
+                                md-mode="indeterminate"
+                                :md-diameter="20"
+                                :md-stroke="2"
+                            ></md-progress-spinner>
+                            <span v-else>Save</span>
+                        </md-button>
+                        <md-button
+                            @click="clearDomainAppConfig()"
+                            :disabled="savingAppConfig || !editingAppConfigDomain.appConfig"
+                            >Clear</md-button
+                        >
+                        <md-button @click="cancelEditDomainAppConfig()" :disabled="savingAppConfig"
+                            >Cancel</md-button
+                        >
+                    </div>
 
                     <div class="add-domain-section">
                         <h3>Add New Domain</h3>

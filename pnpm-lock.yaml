@@ -1765,6 +1765,9 @@ importers:
       '@casual-simulation/aux-vm':
         specifier: ^4.2.8-alpha.48170752103
         version: link:../aux-vm
+      '@casual-simulation/crypto':
+        specifier: ^4.0.5
+        version: link:../crypto
       '@octokit/app':
         specifier: ^15.1.0
         version: 15.1.6

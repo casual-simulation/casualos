@@ -66,6 +66,8 @@ import {
 } from '@casual-simulation/aux-common';
 import type { PolicyController } from './PolicyController';
 import type { SharedPermissionsController } from './SharedPermissionsController';
+import type { ServiceAccountController } from './ServiceAccountController';
+import { getServiceRequestSignature } from './ServiceAccountUtils';
 import type { AIController } from './AIController';
 import type { AIChatMessage } from './AIChatInterface';
 import { AI_CHAT_MESSAGE_SCHEMA } from './AIChatInterface';
@@ -521,6 +523,12 @@ export interface RecordsServerOptions {
      * If null, then shared permissions are not supported.
      */
     sharedPermissionsController?: SharedPermissionsController | null;
+
+    /**
+     * The controller that should be used for handling service accounts.
+     * If null, then service accounts are not supported.
+     */
+    serviceAccountController?: ServiceAccountController | null;
 }
 
 /**
@@ -550,6 +558,7 @@ export class RecordsServer {
     private _viewTemplateRenderer: ViewTemplateRenderer | null;
     private _linkPreviewController: LinkPreviewController | null;
     private _sharedPermissionsController: SharedPermissionsController | null;
+    private _serviceAccountController: ServiceAccountController | null;
 
     /**
      * The set of origins that are allowed for API requests.
@@ -639,6 +648,7 @@ export class RecordsServer {
         viewTemplateRenderer,
         linkPreviewController,
         sharedPermissionsController,
+        serviceAccountController,
     }: RecordsServerOptions) {
         this._allowedAccountOrigins = allowedAccountOrigins;
         this._allowedApiOrigins = allowedApiOrigins;
@@ -677,6 +687,7 @@ export class RecordsServer {
         this._viewTemplateRenderer = viewTemplateRenderer;
         this._linkPreviewController = linkPreviewController ?? null;
         this._sharedPermissionsController = sharedPermissionsController ?? null;
+        this._serviceAccountController = serviceAccountController ?? null;
         this._tracer = trace.getTracer(
             'RecordsServer',
             typeof GIT_TAG === 'undefined' ? undefined : GIT_TAG
@@ -1109,6 +1120,88 @@ export class RecordsServer {
                     });
 
                     return result;
+                }),
+
+            createServiceAccount: procedure()
+                // Service accounts are created by backend services, which do not send an Origin header.
+                // Requests are authorized by their signature instead.
+                .origins(true)
+                .http('POST', '/api/v2/serviceAccounts')
+                .inputs(
+                    z.object({
+                        name: z
+                            .string()
+                            .trim()
+                            .min(1, 'name must not be empty.')
+                            .max(64, 'name must be 64 characters or less.'),
+                        requestId: z
+                            .string()
+                            .min(1, 'requestId must not be empty.')
+                            .max(
+                                100,
+                                'requestId must be 100 characters or less.'
+                            ),
+                    })
+                )
+                .handler(async ({ name, requestId }, context) => {
+                    if (!this._serviceAccountController) {
+                        return {
+                            success: false,
+                            errorCode: 'not_supported',
+                            errorMessage: 'Service accounts are not supported.',
+                        } as const;
+                    }
+
+                    return await this._serviceAccountController.createServiceAccount(
+                        {
+                            name,
+                            requestId,
+                            signature: getServiceRequestSignature(
+                                context.httpRequest?.headers,
+                                context.httpRequest?.body,
+                                context.ipAddress
+                            ),
+                        }
+                    );
+                }),
+
+            issueServiceAccountSession: procedure()
+                // Service accounts are used by backend services, which do not send an Origin header.
+                // Requests are authorized by their signature instead.
+                .origins(true)
+                .http('POST', '/api/v2/serviceAccounts/sessions')
+                .inputs(
+                    z.object({
+                        userId: z.string().min(1, 'userId must not be empty.'),
+                        requestId: z
+                            .string()
+                            .min(1, 'requestId must not be empty.')
+                            .max(
+                                100,
+                                'requestId must be 100 characters or less.'
+                            ),
+                    })
+                )
+                .handler(async ({ userId, requestId }, context) => {
+                    if (!this._serviceAccountController) {
+                        return {
+                            success: false,
+                            errorCode: 'not_supported',
+                            errorMessage: 'Service accounts are not supported.',
+                        } as const;
+                    }
+
+                    return await this._serviceAccountController.issueServiceAccountSession(
+                        {
+                            userId,
+                            requestId,
+                            signature: getServiceRequestSignature(
+                                context.httpRequest?.headers,
+                                context.httpRequest?.body,
+                                context.ipAddress
+                            ),
+                        }
+                    );
                 }),
 
             listSessions: procedure()
@@ -5981,6 +6074,45 @@ export class RecordsServer {
                         userRole: sessionKeyValidation.role,
                         studioId,
                     });
+
+                    return genericResult(result);
+                }),
+
+            updateCustomDomainAppConfig: procedure()
+                .origins('account')
+                .http('PUT', '/api/v2/studios/domains/appConfig')
+                .inputs(
+                    z.object({
+                        customDomainId: z.string().nonempty(),
+                        appConfig: z
+                            .record(z.string(), z.unknown())
+                            .nullable()
+                            .optional()
+                            .describe(
+                                'The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.'
+                            ),
+                    })
+                )
+                .handler(async ({ customDomainId, appConfig }, context) => {
+                    const sessionKeyValidation = await this._validateSessionKey(
+                        context.sessionKey
+                    );
+                    if (sessionKeyValidation.success === false) {
+                        if (
+                            sessionKeyValidation.errorCode === 'no_session_key'
+                        ) {
+                            return NOT_LOGGED_IN_RESULT;
+                        }
+                        return sessionKeyValidation;
+                    }
+
+                    const result =
+                        await this._records.updateCustomDomainAppConfig({
+                            userId: sessionKeyValidation.userId,
+                            userRole: sessionKeyValidation.role,
+                            customDomainId,
+                            appConfig: appConfig ?? null,
+                        });
 
                     return genericResult(result);
                 }),

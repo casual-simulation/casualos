@@ -28,6 +28,7 @@ import type {
     CustomDomain,
     ListedCustomDomain,
     CustomDomainWithStudio,
+    CustomDomainAppConfig,
 } from './RecordsStore';
 import type {
     StripeAccountStatus,
@@ -1625,9 +1626,85 @@ export class RecordsController {
                         verified: d.verified,
                         lastCheckedAtMs: d.lastCheckedAtMs ?? null,
                         consecutiveFailedChecks: d.consecutiveFailedChecks ?? 0,
+                        appConfig: d.appConfig ?? null,
                     } satisfies ListedCustomDomain)
             ),
         });
+    }
+
+    /**
+     * Sets or clears the app config for a custom domain.
+     * Only admins of the studio that owns the domain can update its app config.
+     *
+     * App configs are public and must not contain secrets.
+     *
+     * @param request The request to update the app config.
+     */
+    @traced(TRACE_NAME)
+    async updateCustomDomainAppConfig(
+        request: UpdateCustomDomainAppConfigRequest
+    ): Promise<Result<void, SimpleError>> {
+        if (!this._domainNameValidator) {
+            return failure({
+                errorCode: 'not_supported',
+                errorMessage:
+                    'Custom domains are not supported on this server.',
+            });
+        }
+
+        const customDomain = await this._store.getCustomDomainById(
+            request.customDomainId
+        );
+
+        if (!customDomain) {
+            return failure({
+                errorCode: 'not_found',
+                errorMessage: 'The given custom domain was not found.',
+            });
+        }
+
+        const list = await this._store.listStudioAssignments(
+            customDomain.studioId,
+            {
+                userId: request.userId,
+                role: 'admin',
+            }
+        );
+
+        if (list.length <= 0) {
+            return failure({
+                errorCode: 'not_authorized',
+                errorMessage:
+                    'You are not authorized to perform this operation.',
+            });
+        }
+
+        const appConfig = request.appConfig ?? null;
+        if (appConfig !== null) {
+            if (typeof appConfig !== 'object' || Array.isArray(appConfig)) {
+                return failure({
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The app config must be a JSON object.',
+                });
+            }
+
+            const size = new TextEncoder().encode(
+                JSON.stringify(appConfig)
+            ).byteLength;
+            if (size > MAX_CUSTOM_DOMAIN_APP_CONFIG_SIZE) {
+                return failure({
+                    errorCode: 'unacceptable_request',
+                    errorMessage: `The app config must be at most ${MAX_CUSTOM_DOMAIN_APP_CONFIG_SIZE} bytes when serialized to JSON.`,
+                });
+            }
+        }
+
+        await this._store.updateCustomDomainAppConfig(
+            customDomain.id,
+            appConfig
+        );
+
+        return success(undefined);
     }
 
     /**
@@ -2105,6 +2182,7 @@ export class RecordsController {
             comId: customDomain.studio.comId ?? null,
             displayName: customDomain.studio.displayName ?? null,
             logoUrl: customDomain.studio.logoUrl ?? null,
+            appConfig: customDomain.appConfig ?? null,
         });
     }
 
@@ -2419,6 +2497,9 @@ export class RecordsController {
                                 name: m.user.name,
                                 email: m.user.email,
                                 phoneNumber: m.user.phoneNumber,
+                                ...(m.user.isServiceAccount
+                                    ? { isServiceAccount: true }
+                                    : {}),
                             },
                         };
                     }
@@ -2439,6 +2520,9 @@ export class RecordsController {
                             email: m.user.email,
                             phoneNumber: m.user.phoneNumber,
                             displayName: m.user.displayName,
+                            ...(m.user.isServiceAccount
+                                ? { isServiceAccount: true }
+                                : {}),
                         },
                     })),
                 };
@@ -2455,6 +2539,9 @@ export class RecordsController {
                         id: m.user.id,
                         name: m.user.name,
                         displayName: m.user.displayName,
+                        ...(m.user.isServiceAccount
+                            ? { isServiceAccount: true }
+                            : {}),
                     },
                 })),
             };
@@ -3262,6 +3349,12 @@ export interface ListedStudioMemberUser {
     email?: string;
     phoneNumber?: string;
     displayName?: string;
+
+    /**
+     * Whether the user is a service account.
+     * Only included when true.
+     */
+    isServiceAccount?: boolean;
 }
 
 export interface ListStudioMembersFailure {
@@ -3626,6 +3719,11 @@ export interface ComIdRequestFailure {
 /**
  * The minimum length that a comID needs to be in order to be automatically approved.
  */
+/**
+ * The maximum size (in bytes) that a custom domain's app config can be when serialized to JSON.
+ */
+export const MAX_CUSTOM_DOMAIN_APP_CONFIG_SIZE = 16 * 1024;
+
 export const MIN_AUTO_APPROVED_COM_ID_LENGTH = 3;
 
 /**
@@ -3704,6 +3802,29 @@ export interface DeleteCustomDomainRequest {
      * The ID of the custom domain to remove.
      */
     customDomainId: string;
+}
+
+export interface UpdateCustomDomainAppConfigRequest {
+    /**
+     * The ID of the currently logged in user.
+     */
+    userId: string;
+
+    /**
+     * The role of the currently logged in user.
+     */
+    userRole?: UserRole;
+
+    /**
+     * The ID of the custom domain whose app config should be updated.
+     */
+    customDomainId: string;
+
+    /**
+     * The app config that should be saved.
+     * Null or undefined to clear the app config.
+     */
+    appConfig: CustomDomainAppConfig | null | undefined;
 }
 
 export interface ListCustomDomainsRequest {
@@ -3804,6 +3925,14 @@ export interface CustomDomainInfo {
      * The URL of the logo of the studio that owns the custom domain.
      */
     logoUrl: string | null;
+
+    /**
+     * The app config of the custom domain.
+     * This is a schema-free JSON object that external apps that run on the domain can use to store their own settings.
+     * It is public and must not contain secrets.
+     * Null if the domain has no app config.
+     */
+    appConfig: CustomDomainAppConfig | null;
 }
 
 export interface TlsCertificateAllowedRequest {

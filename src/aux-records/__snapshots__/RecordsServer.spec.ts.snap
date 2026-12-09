@@ -1070,6 +1070,25 @@ Object {
     Object {
       "http": Object {
         "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
         "path": "/api/v2/ai/sloyd/model",
       },
       "inputs": Object {
@@ -3806,6 +3825,25 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -12635,6 +12673,31 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       },
       "name": "unsyncSearchRecord",
       "origins": "api",
+    },
+    Object {
+      "http": Object {
+        "method": "PUT",
+        "path": "/api/v2/studios/domains/appConfig",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "appConfig": Object {
+            "description": "The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.",
+            "nullable": true,
+            "optional": true,
+            "type": "record",
+            "valueSchema": Object {
+              "type": "any",
+            },
+          },
+          "customDomainId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "updateCustomDomainAppConfig",
+      "origins": "account",
     },
     Object {
       "http": Object {
@@ -14207,6 +14270,25 @@ Object {
     Object {
       "http": Object {
         "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
         "path": "/api/v2/ai/sloyd/model",
       },
       "inputs": Object {
@@ -16943,6 +17025,25 @@ Object {
       },
       "name": "isEmailValid",
       "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -25772,6 +25873,31 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       },
       "name": "unsyncSearchRecord",
       "origins": "api",
+    },
+    Object {
+      "http": Object {
+        "method": "PUT",
+        "path": "/api/v2/studios/domains/appConfig",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "appConfig": Object {
+            "description": "The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.",
+            "nullable": true,
+            "optional": true,
+            "type": "record",
+            "valueSchema": Object {
+              "type": "any",
+            },
+          },
+          "customDomainId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "updateCustomDomainAppConfig",
+      "origins": "account",
     },
     Object {
       "http": Object {

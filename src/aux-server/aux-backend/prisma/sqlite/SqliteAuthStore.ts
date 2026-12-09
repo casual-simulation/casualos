@@ -488,6 +488,8 @@ export class SqliteAuthStore implements AuthStore {
             allowAI: user.privacyFeatures?.allowAI ?? true,
             allowPublicInsts: user.privacyFeatures?.allowPublicInsts ?? true,
             role: user.role,
+            isServiceAccount: user.isServiceAccount,
+            serviceAccountServiceId: user.serviceAccountServiceId,
             stripeAccountId: user.stripeAccountId as string,
             stripeAccountRequirementsStatus:
                 user.stripeAccountRequirementsStatus as string,
@@ -540,6 +542,8 @@ export class SqliteAuthStore implements AuthStore {
                 allowPublicInsts:
                     user.privacyFeatures?.allowPublicInsts ?? true,
                 role: user.role,
+                isServiceAccount: user.isServiceAccount,
+                serviceAccountServiceId: user.serviceAccountServiceId,
                 stripeAccountId: user.stripeAccountId as string,
                 stripeAccountRequirementsStatus:
                     user.stripeAccountRequirementsStatus as string,
@@ -1156,6 +1160,7 @@ export class SqliteAuthStore implements AuthStore {
             ipAddress: session.ipAddress,
             connectionSecret: session.connectionSecret,
             revocable: session.revocable,
+            serviceAccountKeyId: session.serviceAccountKeyId,
 
             oidProvider: session.oidProvider,
             oidAccessToken: session.oidAccessToken,
@@ -1204,6 +1209,7 @@ export class SqliteAuthStore implements AuthStore {
                         previousSessionId: session.sessionId,
                         connectionSecret: newSession.connectionSecret,
                         revocable: session.revocable,
+                        serviceAccountKeyId: newSession.serviceAccountKeyId,
                         createdAt: Date.now(),
                         updatedAt: Date.now(),
                     },
@@ -1723,6 +1729,8 @@ export class SqliteAuthStore implements AuthStore {
                 subscriptionPeriodStartMs:
                     user.subscriptionPeriodStart?.toNumber(),
                 role: user.role as UserRole,
+                isServiceAccount: user.isServiceAccount,
+                serviceAccountServiceId: user.serviceAccountServiceId,
 
                 stripeAccountId: user.stripeAccountId,
                 stripeAccountRequirementsStatus:
@@ -1750,6 +1758,7 @@ export class SqliteAuthStore implements AuthStore {
             connectionSecret: session.connectionSecret,
 
             revocable: session.revocable,
+            serviceAccountKeyId: session.serviceAccountKeyId,
 
             oidProvider: session.oidProvider,
             oidAccessToken: session.oidAccessToken,

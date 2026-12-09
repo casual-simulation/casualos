@@ -3864,6 +3864,49 @@ describe('RecordsController', () => {
             });
         });
 
+        it('should mark service accounts', async () => {
+            await store.saveNewUser({
+                id: 'serviceUserId',
+                name: 'My Importer',
+                email: null,
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                isServiceAccount: true,
+                serviceAccountServiceId: 'service1',
+            });
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: 'serviceUserId',
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            for (let viewer of ['userId', 'userId2']) {
+                const result = await manager.listStudioMembers(
+                    studioId,
+                    viewer
+                );
+
+                expect(result.success).toBe(true);
+                const members = (result as any).members as any[];
+                const serviceMember = members.find(
+                    (m) => m.userId === 'serviceUserId'
+                );
+                expect(serviceMember.user).toMatchObject({
+                    id: 'serviceUserId',
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                });
+
+                for (let m of members) {
+                    if (m.userId !== 'serviceUserId') {
+                        expect(m.user).not.toHaveProperty('isServiceAccount');
+                    }
+                }
+            }
+        });
+
         it('should list the users in the studio that the admin has access to', async () => {
             const result = await manager.listStudioMembers(studioId, 'userId');
 
@@ -6608,6 +6651,241 @@ describe('RecordsController', () => {
         });
     });
 
+    describe('updateCustomDomainAppConfig()', () => {
+        let userId: string;
+        let studioId: string;
+        let domainId: string;
+
+        beforeEach(async () => {
+            userId = 'test-user';
+            studioId = 'test-studio';
+            domainId = 'test-domain-id';
+
+            await store.saveUser({
+                id: userId,
+                email: 'test@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+            });
+
+            await store.addStudio({
+                id: studioId,
+                displayName: 'Test Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'test-comid',
+            });
+
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: userId,
+                isPrimaryContact: true,
+                role: 'admin',
+            });
+
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+        });
+
+        it('should return not_supported if domainNameValidator is not configured', async () => {
+            manager = new RecordsController({
+                store,
+                auth: store,
+                metrics: store,
+                config: store,
+                messenger: store,
+                privo: null,
+                domainNameValidator: null,
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_supported',
+                    errorMessage:
+                        'Custom domains are not supported on this server.',
+                })
+            );
+        });
+
+        it('should return not_found if the custom domain does not exist', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: 'missing',
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_found',
+                    errorMessage: 'The given custom domain was not found.',
+                })
+            );
+        });
+
+        it('should save the app config', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: {
+                    customization: 'recordName.id',
+                    nested: { value: 123 },
+                },
+            });
+
+            expect(result).toEqual(success(undefined));
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({
+                customization: 'recordName.id',
+                nested: { value: 123 },
+            });
+        });
+
+        it('should replace the existing app config', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                old: true,
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { new: true },
+            });
+
+            expect(result).toEqual(success(undefined));
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({ new: true });
+        });
+
+        it.each([[null], [undefined]])(
+            'should clear the app config when given %s',
+            async (appConfig) => {
+                await store.updateCustomDomainAppConfig(domainId, {
+                    abc: 'def',
+                });
+
+                const result = await manager.updateCustomDomainAppConfig({
+                    userId,
+                    customDomainId: domainId,
+                    appConfig,
+                });
+
+                expect(result).toEqual(success(undefined));
+
+                const domain = await store.getCustomDomainById(domainId);
+                expect(domain?.appConfig).toBeNull();
+            }
+        );
+
+        it('should return not_authorized if the user is not an admin of the studio', async () => {
+            await store.saveUser({
+                id: 'other-user',
+                email: 'other@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+            });
+
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: 'other-user',
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId: 'other-user',
+                customDomainId: domainId,
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+
+        it('should return not_authorized if a non-admin tries to clear the app config', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                abc: 'def',
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId: 'other-user',
+                customDomainId: domainId,
+                appConfig: null,
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({ abc: 'def' });
+        });
+
+        it.each([[[1, 2, 3]], ['string'], [123]])(
+            'should reject app configs that are not objects (%s)',
+            async (appConfig: any) => {
+                const result = await manager.updateCustomDomainAppConfig({
+                    userId,
+                    customDomainId: domainId,
+                    appConfig,
+                });
+
+                expect(result).toEqual(
+                    failure({
+                        errorCode: 'unacceptable_request',
+                        errorMessage: 'The app config must be a JSON object.',
+                    })
+                );
+            }
+        );
+
+        it('should reject app configs that are larger than 16 KB', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { value: 'a'.repeat(16 * 1024) },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The app config must be at most 16384 bytes when serialized to JSON.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+    });
+
     describe('listCustomDomains()', () => {
         let userId: string;
         let studioId: string;
@@ -6748,6 +7026,7 @@ describe('RecordsController', () => {
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -6755,6 +7034,7 @@ describe('RecordsController', () => {
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6802,6 +7082,7 @@ describe('RecordsController', () => {
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6847,6 +7128,7 @@ describe('RecordsController', () => {
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6900,6 +7182,7 @@ describe('RecordsController', () => {
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
@@ -6907,6 +7190,7 @@ describe('RecordsController', () => {
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-3',
@@ -6914,6 +7198,7 @@ describe('RecordsController', () => {
                             verified: true,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-4',
@@ -6921,6 +7206,7 @@ describe('RecordsController', () => {
                             verified: null,
                             lastCheckedAtMs: null,
                             consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -7691,10 +7977,47 @@ describe('RecordsController', () => {
                         comId: 'comId1',
                         displayName: 'Test Studio',
                         logoUrl: 'https://example.com/logo.png',
+                        appConfig: null,
                     })
                 );
             }
         );
+
+        it('should include the app config of the domain', async () => {
+            await store.updateCustomDomainAppConfig('domain-1', {
+                customization: 'recordName.id',
+            });
+
+            const result = await manager.getCustomDomainInfo(
+                'customdomain.com'
+            );
+            expect(result).toEqual(
+                success({
+                    domainName: 'customdomain.com',
+                    studioId: 'studioId',
+                    comId: 'comId1',
+                    displayName: 'Test Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: {
+                        customization: 'recordName.id',
+                    },
+                })
+            );
+        });
+
+        it('should not return the app config of unverified domains', async () => {
+            await store.updateCustomDomainAppConfig('domain-2', {
+                customization: 'recordName.id',
+            });
+
+            const result = await manager.getCustomDomainInfo('unverified.com');
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_found',
+                    errorMessage: 'The custom domain was not found.',
+                })
+            );
+        });
 
         it.each([['unverified.com'], ['missing.com'], ['https://x.com']])(
             'should return not_found for %s',
