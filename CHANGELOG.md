@@ -154,6 +154,21 @@
     -   HTTP requests sent over a websocket connection (`http_request` messages) get the same origin checks as normal HTTP requests, using the origin of the websocket connection. So apps on verified custom domains can use `api` and login procedures over websockets, and other account procedures are refused, just like over HTTP.
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
 
+### :bug: Bug Fixes
+
+-   Updated NPM packages to fix security vulnerabilities reported by `pnpm audit`.
+    -   Updated `vite` to v6.4.5 (along with `@vitejs/plugin-vue2`, `@vitejs/plugin-basic-ssl`, `vite-plugin-pwa`, and `vite-plugin-singlefile`).
+    -   Updated `axios`, `zod`, `minio`, `cassandra-driver`, `prisma`, `rollup`, `simple-git`, `tar`, `lerna`, `eslint`, `@pulumi/pulumi`, and `@playwright/test`.
+    -   Added `pnpm` overrides that move vulnerable transitive dependencies to patched versions within the same major version.
+    -   Removed the unused `precise-commits` dev dependency.
+    -   Updated the OpenTelemetry SDK packages to v2 (`@opentelemetry/sdk-node` and the related exporter and instrumentation packages to v0.223, `@opentelemetry/auto-instrumentations-node` to v0.81).
+        -   Replaced the deprecated `@opentelemetry/instrumentation-redis-4` package with `@opentelemetry/instrumentation-redis`.
+        -   **Telemetry changes:** The HTTP instrumentation now uses the stable OpenTelemetry semantic conventions. Dashboards, alerts, and queries that use the old names need to be updated:
+            -   `http.method` is now `http.request.method`.
+            -   `http.status_code` is now `http.response.status_code`.
+            -   `http.url` and `http.target` are now `url.full` and `url.path`.
+            -   The `http.server.duration` and `http.client.duration` metrics (in milliseconds) are now `http.server.request.duration` and `http.client.request.duration` (in seconds).
+
 ## V4.2.7
 
 #### Date: 8/13/2026
