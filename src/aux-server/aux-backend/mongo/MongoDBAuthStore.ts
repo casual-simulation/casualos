@@ -35,6 +35,7 @@ import type {
     LoomConfig,
     CustomDomain,
     CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from '@casual-simulation/aux-records';
 import type {
@@ -186,6 +187,13 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
     updateCustomDomainVerification(
         domainId: string,
         update: CustomDomainVerificationUpdate
+    ): Promise<void> {
+        throw new Error('Method not implemented.');
+    }
+
+    updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
     ): Promise<void> {
         throw new Error('Method not implemented.');
     }

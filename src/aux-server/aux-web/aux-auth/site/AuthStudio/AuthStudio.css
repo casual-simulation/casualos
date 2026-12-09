@@ -38,6 +38,22 @@ h2 {
     min-height: 300px;
 }
 
+.app-config-section {
+    margin-top: 30px;
+    padding: 20px;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+}
+
+.app-config-section h3 {
+    margin-top: 0;
+}
+
+.app-config-input {
+    font-family: monospace;
+    min-height: 160px;
+}
+
 .add-domain-section {
     margin-top: 30px;
     padding: 20px;

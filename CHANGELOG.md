@@ -98,6 +98,13 @@
 -   Added `GET /api/v2/domains?hostname=<hostname>` (`getCustomDomain`) for apps that use CasualOS as a backend and need to know which studio owns the domain they are served on ([#905](https://github.com/casual-simulation/casualos/issues/905)).
     -   Open to any origin. For a verified custom domain it returns the `domainName`, `studioId`, `comId`, `displayName` and `logoUrl` of the studio that owns it.
     -   Returns `not_found` for unknown and unverified domains, without saying whether an unverified domain with the name exists.
+-   Custom domains can now hold an `appConfig` for external apps that run on them ([#906](https://github.com/casual-simulation/casualos/issues/906)).
+    -   `appConfig` is an optional, schema-free JSON object of up to 16 KB that apps can use to keep their own per-domain settings (for example, which customization record to show on `bible.church.org`), instead of running a separate registry next to CasualOS.
+    -   Added `PUT /api/v2/studios/domains/appConfig` (`updateCustomDomainAppConfig`), which takes a `customDomainId` and an `appConfig`. Pass `null` (or omit `appConfig`) to clear it. Only admins of the studio that owns the domain can update it.
+    -   `GET /api/v2/domains` returns the `appConfig` of verified domains, and `listCustomDomains` returns the `appConfig` of each domain.
+    -   The Custom Domains dialog now has an "Edit App Config" button for each domain.
+    -   **`appConfig` is public.** Anyone can read it through `GET /api/v2/domains`, so it must not contain secrets.
+    -   Added the `appConfig` column to the `CustomDomain` table.
 -   Added `GET /api/v2/domains/tls-allowed?domain=<hostname>` (`isTlsCertificateAllowed`) for use as the `ask` endpoint of on-demand TLS in reverse proxies like Caddy ([#907](https://github.com/casual-simulation/casualos/issues/907)).
     -   Returns 200 for verified custom domains, for custom domains that are waiting for verification (as long as the studio that added them still has comID features), and for the server's own host names (the host names of `ALLOWED_ORIGINS`, `ALLOWED_API_ORIGINS` and the configured frontend, API and websocket origins).
     -   Returns 404 for every other domain, so certificates can't be requested for arbitrary domains that point at the server.

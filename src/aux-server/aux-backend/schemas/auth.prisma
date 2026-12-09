@@ -1895,6 +1895,11 @@ model CustomDomain {
     // The number of verification checks in a row that have failed
     consecutiveFailedChecks Int @default(0)
 
+    // The schema-free JSON app config for the domain.
+    // External apps that run on the domain can use it to store their own settings.
+    // It is public (returned by the domain lookup endpoint) and must not contain secrets.
+    appConfig Json?
+
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt
 

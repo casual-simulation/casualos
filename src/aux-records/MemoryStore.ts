@@ -58,6 +58,7 @@ import type {
     HumeConfig,
     CustomDomain,
     CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from './RecordsStore';
 import { v4 as uuid } from 'uuid';
@@ -661,6 +662,7 @@ export class MemoryStore
             expectedHostName: domain.expectedHostName,
             lastCheckedAtMs: domain.lastCheckedAtMs,
             consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: domain.appConfig,
             studio,
         };
     }
@@ -686,6 +688,7 @@ export class MemoryStore
                 expectedHostName: domain.expectedHostName,
                 lastCheckedAtMs: domain.lastCheckedAtMs,
                 consecutiveFailedChecks: domain.consecutiveFailedChecks,
+                appConfig: domain.appConfig,
                 studio,
             });
         }
@@ -714,6 +717,7 @@ export class MemoryStore
             expectedHostName: domain.expectedHostName,
             lastCheckedAtMs: domain.lastCheckedAtMs,
             consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: domain.appConfig,
             studio,
         };
     }
@@ -759,6 +763,20 @@ export class MemoryStore
             verified: update.verified,
             lastCheckedAtMs: update.lastCheckedAtMs,
             consecutiveFailedChecks: update.consecutiveFailedChecks,
+        };
+    }
+
+    async updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
+        const index = this._customDomains.findIndex((d) => d.id === domainId);
+        if (index < 0) {
+            return;
+        }
+        this._customDomains[index] = {
+            ...this._customDomains[index],
+            appConfig: appConfig ? cloneDeep(appConfig) : null,
         };
     }
 
