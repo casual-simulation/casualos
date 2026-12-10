@@ -111,7 +111,8 @@ export type KnownErrorCodes =
     | 'shared_permission_expired'
     | 'invalid_signature'
     | 'request_expired'
-    | 'request_replayed';
+    | 'request_replayed'
+    | 'no_subscribers';
 
 /**
  * Gets the status code that should be used for the given response.
@@ -247,6 +248,8 @@ export function getStatusCode(
             return 401;
         } else if (response.errorCode === 'request_replayed') {
             return 409;
+        } else if (response.errorCode === 'no_subscribers') {
+            return 404;
         } else {
             return 400;
         }

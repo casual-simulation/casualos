@@ -608,6 +608,17 @@ export class NotificationRecordsController extends CrudRecordsController<
                 pushSubs = pushSubs.filter(
                     (sub) => !!sub.userId && targetUserIds.has(sub.userId)
                 );
+
+                if (pushSubs.length <= 0) {
+                    // None of the target users can receive the notification,
+                    // so don't record or charge for it.
+                    return {
+                        success: false,
+                        errorCode: 'no_subscribers',
+                        errorMessage:
+                            'None of the target users have an active subscription to the notification.',
+                    };
+                }
             }
 
             if (
@@ -828,6 +839,33 @@ export class NotificationRecordsController extends CrudRecordsController<
             console.log(
                 `[NotificationRecordsController] [userId: ${userId} notificationId: ${notificationId} sent: ${sentPushNotifications.length} failed: ${failedPushSubscriptions.length}] Sent notification`
             );
+
+            if (request.targetUserIds) {
+                // A target user counts as delivered if at least one of their
+                // push subscriptions was successfully sent the notification.
+                const deliveredSet = new Set<string>();
+                for (let sent of sentPushNotifications) {
+                    if (sent.success && sent.userId) {
+                        deliveredSet.add(sent.userId);
+                    }
+                }
+
+                const deliveredUserIds: string[] = [];
+                const skippedUserIds: string[] = [];
+                for (let targetUserId of new Set(request.targetUserIds)) {
+                    if (deliveredSet.has(targetUserId)) {
+                        deliveredUserIds.push(targetUserId);
+                    } else {
+                        skippedUserIds.push(targetUserId);
+                    }
+                }
+
+                return {
+                    success: true,
+                    deliveredUserIds,
+                    skippedUserIds,
+                };
+            }
 
             return {
                 success: true,
@@ -1209,6 +1247,9 @@ export interface SendNotificationRequest {
      * If specified, then only subscribers that are one of the given users will receive the notification.
      * Subscriptions that are not associated with a user will not receive the notification.
      * If omitted or null, then the notification will be sent to all subscribers.
+     *
+     * If none of the given users have an active push subscription for the notification,
+     * then a no_subscribers error is returned and the notification is not recorded or charged for.
      */
     targetUserIds?: string[] | null;
 }
@@ -1219,6 +1260,21 @@ export type SendNotificationResult =
 
 export interface SendNotificationSuccess {
     success: true;
+
+    /**
+     * The IDs of the target users that the notification was delivered to.
+     * A user is included if the notification was successfully sent to at least one of their push subscriptions.
+     * Only included when targetUserIds was specified in the request.
+     */
+    deliveredUserIds?: string[];
+
+    /**
+     * The IDs of the target users that the notification was not delivered to.
+     * This includes users who are not subscribed to the notification, users who have no active push subscriptions,
+     * and users whose push subscriptions all failed to receive the notification.
+     * Only included when targetUserIds was specified in the request.
+     */
+    skippedUserIds?: string[];
 }
 
 export interface SendNotificationFailure {

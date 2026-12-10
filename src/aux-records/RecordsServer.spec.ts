@@ -15603,7 +15603,7 @@ describe('RecordsServer', () => {
                             title: 'A message',
                             body: 'You have recieved a message!',
                         },
-                        targetUserIds: ['otherUserId'],
+                        targetUserIds: ['otherUserId', 'missingUserId'],
                     }),
                     apiHeaders
                 )
@@ -15613,6 +15613,8 @@ describe('RecordsServer', () => {
                 statusCode: 200,
                 body: {
                     success: true,
+                    deliveredUserIds: ['otherUserId'],
+                    skippedUserIds: ['missingUserId'],
                 },
                 headers: apiCorsHeaders,
             });
@@ -15637,6 +15639,42 @@ describe('RecordsServer', () => {
                     errorCode: null,
                 },
             ]);
+        });
+
+        it('should return no_subscribers if none of the target users are subscribed', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: ['missingUserId'],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'no_subscribers',
+                    errorMessage:
+                        'None of the target users have an active subscription to the notification.',
+                },
+                headers: apiCorsHeaders,
+            });
+
+            expect(webPushInterface.sendNotification).not.toHaveBeenCalled();
+            expect(notificationStore.sentNotifications).toEqual([]);
         });
 
         it('should return unacceptable_request if targetUserIds is empty', async () => {

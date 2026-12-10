@@ -862,6 +862,9 @@ export interface SendNotificationOptions extends RecordActionOptions {
      * If specified, then only subscribers that are one of the given users will receive the notification.
      * Subscriptions that are not associated with a user will not receive the notification.
      * If omitted, then the notification will be sent to all subscribers.
+     *
+     * If none of the given users have an active push subscription for the notification,
+     * then the result will be a no_subscribers error.
      */
     targetUserIds?: string[];
 }

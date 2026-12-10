@@ -1288,6 +1288,8 @@ describe('NotificationRecordsController', () => {
 
                 expect(result).toEqual({
                     success: true,
+                    deliveredUserIds: [otherUserId],
+                    skippedUserIds: [],
                 });
 
                 expect(pushInterface.sendNotification).toHaveBeenCalledTimes(2);
@@ -1343,6 +1345,8 @@ describe('NotificationRecordsController', () => {
 
                 expect(result).toEqual({
                     success: true,
+                    deliveredUserIds: [otherUserId, 'thirdUserId'],
+                    skippedUserIds: [],
                 });
 
                 expect(pushInterface.sendNotification).toHaveBeenCalledTimes(3);
@@ -1351,7 +1355,7 @@ describe('NotificationRecordsController', () => {
                 ).toEqual([otherUserId, otherUserId, 'thirdUserId']);
             });
 
-            it('should not send anything if none of the target users are subscribed', async () => {
+            it('should return no_subscribers if none of the target users are subscribed', async () => {
                 const result = await manager.sendNotification({
                     recordName,
                     address: notificationAddress,
@@ -1362,11 +1366,169 @@ describe('NotificationRecordsController', () => {
                 });
 
                 expect(result).toEqual({
-                    success: true,
+                    success: false,
+                    errorCode: 'no_subscribers',
+                    errorMessage:
+                        'None of the target users have an active subscription to the notification.',
                 });
 
                 expect(pushInterface.sendNotification).not.toHaveBeenCalled();
+                expect(itemsStore.sentNotifications).toEqual([]);
                 expect(itemsStore.sentPushNotifications).toEqual([]);
+            });
+
+            it('should return no_subscribers if the target user only has inactive push subscriptions', async () => {
+                await saveTestSubscription({
+                    id: 'sub5',
+                    userId: 'inactiveUserId',
+                    recordName,
+                    notificationAddress: notificationAddress,
+                    active: false,
+                    pushSubscription: {
+                        endpoint: 'endpoint5',
+                        keys: {},
+                    },
+                });
+
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: ['inactiveUserId'],
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'no_subscribers',
+                    errorMessage:
+                        'None of the target users have an active subscription to the notification.',
+                });
+                expect(pushInterface.sendNotification).not.toHaveBeenCalled();
+                expect(itemsStore.sentNotifications).toEqual([]);
+            });
+
+            it('should still send if no one is subscribed and targetUserIds is not specified', async () => {
+                await itemsStore.createItem(recordName, {
+                    address: 'empty',
+                    markers: [PUBLIC_READ_MARKER],
+                    description: 'empty',
+                });
+
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: 'empty',
+                    userId,
+                    payload,
+                    instances: [],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(pushInterface.sendNotification).not.toHaveBeenCalled();
+                expect(itemsStore.sentNotifications).toHaveLength(1);
+            });
+
+            it('should report target users that are not subscribed as skipped', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: ['thirdUserId', 'missingUserId', userId],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    deliveredUserIds: ['thirdUserId'],
+                    skippedUserIds: ['missingUserId', userId],
+                });
+
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(1);
+            });
+
+            it('should report target users whose pushes all failed as skipped', async () => {
+                pushInterface.sendNotification.mockImplementation(
+                    async (sub: any) => {
+                        if (sub.endpoint === 'endpoint4') {
+                            return {
+                                success: false,
+                                errorCode: 'subscription_gone',
+                            };
+                        }
+                        return { success: true };
+                    }
+                );
+
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: [otherUserId, 'thirdUserId'],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    deliveredUserIds: [otherUserId],
+                    skippedUserIds: ['thirdUserId'],
+                });
+            });
+
+            it('should report a target user as delivered if at least one of their pushes succeeded', async () => {
+                pushInterface.sendNotification.mockImplementation(
+                    async (sub: any) => {
+                        if (sub.endpoint === 'endpoint1') {
+                            return {
+                                success: false,
+                                errorCode: 'subscription_gone',
+                            };
+                        }
+                        return { success: true };
+                    }
+                );
+
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: [otherUserId],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    deliveredUserIds: [otherUserId],
+                    skippedUserIds: [],
+                });
+            });
+
+            it('should not list duplicate target user IDs more than once', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: [
+                        'thirdUserId',
+                        'thirdUserId',
+                        'missingUserId',
+                        'missingUserId',
+                    ],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    deliveredUserIds: ['thirdUserId'],
+                    skippedUserIds: ['missingUserId'],
+                });
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(1);
             });
 
             it('should send to all subscriptions if targetUserIds is null', async () => {
@@ -1418,6 +1580,8 @@ describe('NotificationRecordsController', () => {
 
                 expect(result).toEqual({
                     success: true,
+                    deliveredUserIds: ['thirdUserId'],
+                    skippedUserIds: [],
                 });
 
                 expect(pushInterface.sendNotification).toHaveBeenCalledTimes(1);
@@ -2098,6 +2262,60 @@ describe('NotificationRecordsController', () => {
                             [BillingCodes.notification_sent]: 50n,
                         }
                     );
+                });
+
+                it('should not charge credits if none of the target users are subscribed', async () => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) =>
+                                sub.withTier('tier1').withNotifications({
+                                    allowed: true,
+                                    creditFeePerNotificationSent: 50n,
+                                    creditFeePerPushNotificationSent: 10n,
+                                })
+                            )
+                    );
+
+                    const user = await store.findUser(userId);
+                    await store.saveUser({
+                        ...user,
+                        subscriptionId: 'sub1',
+                        subscriptionStatus: 'active',
+                    });
+
+                    const result = await manager.sendNotification({
+                        recordName,
+                        address: notificationAddress,
+                        userId,
+                        payload: {
+                            title: 'Test',
+                            body: 'Test notification',
+                        },
+                        instances: [],
+                        targetUserIds: ['missingUserId'],
+                    });
+
+                    expect(result).toMatchObject({
+                        success: false,
+                        errorCode: 'no_subscribers',
+                    });
+
+                    const userAccount = unwrap(
+                        await financialController.getAccountBalance({
+                            userId: userId,
+                            ledger: LEDGERS.credits,
+                        })
+                    );
+
+                    await checkAccounts(financialInterface, [
+                        {
+                            id: BigInt(userAccount!.accountId),
+                            credits_posted: 10000n,
+                            debits_posted: 0n,
+                            credits_pending: 0n,
+                            debits_pending: 0n,
+                        },
+                    ]);
                 });
 
                 it('should fail if user doesnt have enough credits to send notification', async () => {
