@@ -153,6 +153,8 @@
     -   Websocket connections are accepted from any origin. This is intended: websocket connections are authenticated with a connection token that the client sends in its login message, never with cookies, so a page on another site can't use a visitor's credentials by opening a connection. An `Origin` check would also not stop non-browser clients, which can send any origin.
     -   HTTP requests sent over a websocket connection (`http_request` messages) get the same origin checks as normal HTTP requests, using the origin of the websocket connection. So apps on verified custom domains can use `api` and login procedures over websockets, and other account procedures are refused, just like over HTTP.
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
+-   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
+    -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
 
 ## V4.2.7
 
