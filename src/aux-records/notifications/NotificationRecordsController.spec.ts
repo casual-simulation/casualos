@@ -1237,6 +1237,198 @@ describe('NotificationRecordsController', () => {
             ]);
         });
 
+        describe('targetUserIds', () => {
+            const payload = {
+                title: 'title',
+                body: 'description',
+            };
+
+            beforeEach(async () => {
+                // Subscription that is not associated with a user
+                await saveTestSubscription({
+                    id: 'sub3',
+                    userId: null,
+                    recordName,
+                    notificationAddress: notificationAddress,
+                    active: true,
+                    pushSubscription: {
+                        endpoint: 'endpoint3',
+                        keys: {},
+                    },
+                });
+
+                // Subscription for a third user
+                await saveTestSubscription({
+                    id: 'sub4',
+                    userId: 'thirdUserId',
+                    recordName,
+                    notificationAddress: notificationAddress,
+                    active: true,
+                    pushSubscription: {
+                        endpoint: 'endpoint4',
+                        keys: {},
+                    },
+                });
+
+                pushInterface.sendNotification.mockResolvedValue({
+                    success: true,
+                });
+            });
+
+            it('should only send the notification to subscriptions for the given users', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    topic: 'topic',
+                    instances: [],
+                    targetUserIds: [otherUserId],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(2);
+                expect(pushInterface.sendNotification).toHaveBeenCalledWith(
+                    { endpoint: 'endpoint1', keys: {} },
+                    payload,
+                    'topic'
+                );
+                expect(pushInterface.sendNotification).toHaveBeenCalledWith(
+                    { endpoint: 'endpoint2', keys: {} },
+                    payload,
+                    'topic'
+                );
+
+                expect(itemsStore.sentNotifications).toHaveLength(1);
+                expect(itemsStore.sentPushNotifications).toEqual([
+                    {
+                        id: expect.any(String),
+                        sentNotificationId: expect.any(String),
+                        subscriptionId: 'sub1',
+                        pushSubscriptionId: uuidv5(
+                            'endpoint1',
+                            SUBSCRIPTION_ID_NAMESPACE
+                        ),
+                        userId: otherUserId,
+                        success: true,
+                        errorCode: null,
+                    },
+                    {
+                        id: expect.any(String),
+                        sentNotificationId: expect.any(String),
+                        subscriptionId: 'sub1',
+                        pushSubscriptionId: uuidv5(
+                            'endpoint2',
+                            SUBSCRIPTION_ID_NAMESPACE
+                        ),
+                        userId: otherUserId,
+                        success: true,
+                        errorCode: null,
+                    },
+                ]);
+            });
+
+            it('should support multiple target users', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: [otherUserId, 'thirdUserId'],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(3);
+                expect(
+                    itemsStore.sentPushNotifications.map((n) => n.userId)
+                ).toEqual([otherUserId, otherUserId, 'thirdUserId']);
+            });
+
+            it('should not send anything if none of the target users are subscribed', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: ['missingUserId'],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                expect(pushInterface.sendNotification).not.toHaveBeenCalled();
+                expect(itemsStore.sentPushNotifications).toEqual([]);
+            });
+
+            it('should send to all subscriptions if targetUserIds is null', async () => {
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: null,
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(4);
+            });
+
+            it('should only count targeted push notifications against the limit', async () => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withNotifications()
+                                .withNotificationsMaxSentPushNotificationsPerPeriod(
+                                    2
+                                )
+                        )
+                );
+
+                const user = await store.findUser(userId);
+                await store.saveUser({
+                    ...user,
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                });
+
+                const result = await manager.sendNotification({
+                    recordName,
+                    address: notificationAddress,
+                    userId,
+                    payload,
+                    instances: [],
+                    targetUserIds: ['thirdUserId'],
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                expect(pushInterface.sendNotification).toHaveBeenCalledTimes(1);
+                expect(pushInterface.sendNotification).toHaveBeenCalledWith(
+                    { endpoint: 'endpoint4', keys: {} },
+                    payload,
+                    undefined
+                );
+            });
+        });
+
         it('should only send notifications to active subscriptions', async () => {
             pushInterface.sendNotification.mockResolvedValue({
                 success: true,

@@ -595,11 +595,20 @@ export class NotificationRecordsController extends CrudRecordsController<
                 return metrics;
             }
 
-            const pushSubs =
+            let pushSubs =
                 await this.store.listActivePushSubscriptionsForNotification(
                     recordName,
                     notification.address
                 );
+
+            if (request.targetUserIds) {
+                // Only send to subscriptions that belong to one of the target users.
+                // Subscriptions that are not associated with a user are excluded.
+                const targetUserIds = new Set(request.targetUserIds);
+                pushSubs = pushSubs.filter(
+                    (sub) => !!sub.userId && targetUserIds.has(sub.userId)
+                );
+            }
 
             if (
                 typeof metrics.features.maxSentPushNotificationsPerPeriod ===
@@ -1194,6 +1203,14 @@ export interface SendNotificationRequest {
      * The instances that are currently loaded.
      */
     instances: string[];
+
+    /**
+     * The IDs of the users that the notification should be sent to.
+     * If specified, then only subscribers that are one of the given users will receive the notification.
+     * Subscriptions that are not associated with a user will not receive the notification.
+     * If omitted or null, then the notification will be sent to all subscribers.
+     */
+    targetUserIds?: string[] | null;
 }
 
 export type SendNotificationResult =

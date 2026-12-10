@@ -2889,11 +2889,24 @@ export class RecordsServer {
                             INSTANCES_ARRAY_VALIDATION.optional().nullable(),
                         payload: PUSH_NOTIFICATION_PAYLOAD,
                         topic: z.string().optional().nullable(),
+                        targetUserIds: z
+                            .array(z.string().min(1))
+                            .min(1)
+                            .max(1000)
+                            .optional()
+                            .nullable(),
                     })
                 )
                 .handler(
                     async (
-                        { recordName, address, instances, payload, topic },
+                        {
+                            recordName,
+                            address,
+                            instances,
+                            payload,
+                            topic,
+                            targetUserIds,
+                        },
                         context
                     ) => {
                         if (!this._notificationsController) {
@@ -2923,6 +2936,7 @@ export class RecordsServer {
                                     payload,
                                     topic,
                                     instances,
+                                    targetUserIds,
                                 }
                             );
 
