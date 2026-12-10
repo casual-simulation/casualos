@@ -135,6 +135,12 @@
     -   Added the `casualos service-key generate` and `casualos service-key public-key` CLI commands for creating service keys.
     -   Added `getPublicKeyV1()`, `verifyWithPublicKeyV1()`, `decryptPrivateKeyV1()` and `signWithPrivateKeyV1()` to `@casual-simulation/crypto`.
     -   Added the `isServiceAccount` and `serviceAccountServiceId` columns to the `User` table and the `serviceAccountKeyId` column to the `AuthSession` table (with migrations for CockroachDB and SQLite).
+-   Added the `targetUserIds` option to `os.sendNotification()` and the `POST /api/v2/records/notification/send` endpoint.
+    -   When specified, the notification is only sent to subscribers who are one of the given users. Subscriptions that are not associated with a user (anonymous push subscriptions) are skipped.
+    -   Only the push notifications that are actually sent count against the `maxSentPushNotificationsPerPeriod` limit and the `creditFeePerPushNotificationSent` fee.
+    -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
+    -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
+    -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
 
 ### :bug: Bug Fixes
 

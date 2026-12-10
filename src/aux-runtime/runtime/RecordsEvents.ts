@@ -856,6 +856,17 @@ export interface SendNotificationOptions extends RecordActionOptions {
      * Topics can be used to replace existing notifications with a new notification.
      */
     topic?: string;
+
+    /**
+     * The IDs of the users that the notification should be sent to.
+     * If specified, then only subscribers that are one of the given users will receive the notification.
+     * Subscriptions that are not associated with a user will not receive the notification.
+     * If omitted, then the notification will be sent to all subscribers.
+     *
+     * If none of the given users have an active push subscription for the notification,
+     * then the result will be a no_subscribers error.
+     */
+    targetUserIds?: string[];
 }
 
 // /**
@@ -3013,6 +3024,7 @@ export function sendNotification(
                     address,
                     payload,
                     topic: options?.topic,
+                    targetUserIds: options?.targetUserIds,
                 },
             },
         },

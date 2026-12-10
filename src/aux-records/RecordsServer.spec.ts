@@ -15576,6 +15576,137 @@ describe('RecordsServer', () => {
             ]);
         });
 
+        it('should only send the notification to the given target users', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            await saveTestNotificationSubscription({
+                id: 'sub2',
+                recordName,
+                notificationAddress: 'testAddress',
+                pushSubscription: {
+                    endpoint: 'https://example.com/other',
+                    keys: {},
+                },
+                active: true,
+                userId: 'otherUserId',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: ['otherUserId', 'missingUserId'],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    deliveredUserIds: ['otherUserId'],
+                    skippedUserIds: ['missingUserId'],
+                },
+                headers: apiCorsHeaders,
+            });
+
+            expect(webPushInterface.sendNotification).toHaveBeenCalledTimes(1);
+            expect(webPushInterface.sendNotification).toHaveBeenCalledWith(
+                {
+                    endpoint: 'https://example.com/other',
+                    keys: {},
+                },
+                expect.any(Object),
+                undefined
+            );
+            expect(notificationStore.sentPushNotifications).toEqual([
+                {
+                    id: expect.any(String),
+                    sentNotificationId: expect.any(String),
+                    pushSubscriptionId: expect.any(String),
+                    subscriptionId: 'sub2',
+                    userId: 'otherUserId',
+                    success: true,
+                    errorCode: null,
+                },
+            ]);
+        });
+
+        it('should return no_subscribers if none of the target users are subscribed', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: ['missingUserId'],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'no_subscribers',
+                    errorMessage:
+                        'None of the target users have an active subscription to the notification.',
+                },
+                headers: apiCorsHeaders,
+            });
+
+            expect(webPushInterface.sendNotification).not.toHaveBeenCalled();
+            expect(notificationStore.sentNotifications).toEqual([]);
+        });
+
+        it('should return unacceptable_request if targetUserIds is empty', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: [],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            const body = await result.body;
+            expect(result.statusCode).toBe(400);
+            expect(JSON.parse(body as string)).toMatchObject({
+                success: false,
+                errorCode: 'unacceptable_request',
+            });
+            expect(webPushInterface.sendNotification).not.toHaveBeenCalled();
+        });
+
         it('should return not_authorized if the user is not authorized', async () => {
             const result = await server.handleHttpRequest(
                 httpPost(
