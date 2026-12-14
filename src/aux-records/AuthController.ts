@@ -46,12 +46,20 @@ import {
     verifyPasswordAgainstHashes,
 } from './InstrumentedHashHelpers';
 import { fromByteArray } from 'base64-js';
-import type { AuthMessenger } from './AuthMessenger';
+import type {
+    AuthMessenger,
+    AuthMessengerEmailContent,
+    SendCodeResult,
+} from './AuthMessenger';
+import type { CustomEmailSender } from './CustomEmailSender';
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
+import { renderLoginEmail } from './LoginEmailTemplate';
 import type { RegexRule } from './Utils';
 import { cleanupObject, isActiveSubscription, isStringValid } from './Utils';
 import { randomCode } from './CryptoUtils';
 import type { ContractFeaturesConfiguration } from './SubscriptionConfiguration';
 import {
+    getComIdFeatures,
     getContractFeatures,
     getSubscription,
     type SubscriptionConfiguration,
@@ -241,7 +249,8 @@ export class AuthController {
         privoClient: PrivoClientInterface = null,
         relyingParties: RelyingParty[] = [],
         genericOpenIDClient: GenericOpenIDClientInterface = null,
-        private _privo2Client: Privo2ClientInterface = null
+        private _privo2Client: Privo2ClientInterface = null,
+        private _customEmailSender: CustomEmailSender = null
     ) {
         this._store = authStore;
         this._messenger = messenger;
@@ -617,6 +626,137 @@ export class AuthController {
         return hashHighEntropyPasswordWithSalt(sessionSecret, sessionId);
     }
 
+    /**
+     * Gets the custom login email that should be sent for the given studio, and the studio's email server that it should be sent through.
+     * Returns null if the default email should be sent instead. That is the case if:
+     * - the studio has no custom login email,
+     * - the studio's subscription doesn't allow custom emails,
+     * - the studio's subscription requires a custom email server (the default) and the studio doesn't have one,
+     * - or an error occurs.
+     * @param studioId The ID of the studio that the user is logging into.
+     * @param address The email address that the code is being sent to.
+     * @param code The login code.
+     */
+    private async _getCustomLoginEmail(
+        studioId: string,
+        address: string,
+        code: string
+    ): Promise<{
+        email: AuthMessengerEmailContent;
+        server: StudioEmailServerConfig | null;
+    } | null> {
+        try {
+            const studio = await this._records.getStudioById(studioId);
+            const template = studio?.comIdConfig?.loginEmail;
+            if (!template) {
+                return null;
+            }
+
+            const config = await this._config.getSubscriptionConfiguration();
+            const features = getComIdFeatures(
+                config,
+                studio.subscriptionStatus,
+                studio.subscriptionId,
+                studio.subscriptionPeriodStartMs,
+                studio.subscriptionPeriodEndMs
+            );
+            if (!features.allowed || features.allowCustomEmails !== true) {
+                console.log(
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because custom emails are not allowed.`
+                );
+                return null;
+            }
+
+            const server = this._customEmailSender
+                ? await this._records.getStudioEmailServerConfig(studio.id)
+                : null;
+            const requireServer = features.requireCustomEmailServer ?? true;
+            if (!server && requireServer) {
+                console.log(
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because the studio does not have an email server.`
+                );
+                return null;
+            }
+
+            const email = renderLoginEmail(template, {
+                code,
+                address,
+                comId: studio.comId ?? '',
+                studioName: studio.displayName ?? '',
+                expiresInMinutes: String(
+                    Math.round(LOGIN_REQUEST_LIFETIME_MS / 60_000)
+                ),
+            });
+
+            return {
+                email,
+                server,
+            };
+        } catch (err) {
+            console.error(
+                `[AuthController] [requestLogin] Failed to get the custom login email for studio (${studioId}). Sending the default email instead.`,
+                err
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Sends the given login code to the given address.
+     * Uses the studio's custom login email and email server when they are available,
+     * and falls back to the default email if the studio's email server fails.
+     * @param address The address that the code should be sent to.
+     * @param addressType The type of the address.
+     * @param code The login code.
+     * @param loginStudioId The ID of the studio that the user is logging into.
+     */
+    private async _sendLoginCode(
+        address: string,
+        addressType: AddressType,
+        code: string,
+        loginStudioId: string | null | undefined
+    ): Promise<SendCodeResult> {
+        const custom =
+            addressType === 'email' && loginStudioId
+                ? await this._getCustomLoginEmail(loginStudioId, address, code)
+                : null;
+
+        if (!custom) {
+            return await this._messenger.sendCode(address, addressType, code);
+        }
+
+        if (!custom.server) {
+            return await this._messenger.sendCode(address, addressType, code, {
+                email: custom.email,
+            });
+        }
+
+        try {
+            const result = await this._customEmailSender.sendEmail(
+                custom.server,
+                {
+                    to: address,
+                    ...custom.email,
+                }
+            );
+            if (result.success === true) {
+                return {
+                    success: true,
+                };
+            }
+            console.error(
+                `[AuthController] [requestLogin] Failed to send the login email through the email server for studio (${loginStudioId}): ${result.errorCode}: ${result.errorMessage}. Sending the default email instead.`
+            );
+        } catch (err) {
+            console.error(
+                `[AuthController] [requestLogin] Failed to send the login email through the email server for studio (${loginStudioId}). Sending the default email instead.`,
+                err
+            );
+        }
+
+        return await this._messenger.sendCode(address, addressType, code);
+    }
+
     @traced(TRACE_NAME)
     async requestLogin(request: LoginRequest): Promise<LoginRequestResult> {
         if (typeof request.address !== 'string' || request.address === '') {
@@ -835,10 +975,11 @@ export class AuthController {
                 completedTimeMs: null,
                 ipAddress: request.ipAddress,
             };
-            const result = await this._messenger.sendCode(
+            const result = await this._sendLoginCode(
                 loginRequest.address,
                 loginRequest.addressType,
-                code
+                code,
+                loginStudioId
             );
 
             if (result.success === true) {

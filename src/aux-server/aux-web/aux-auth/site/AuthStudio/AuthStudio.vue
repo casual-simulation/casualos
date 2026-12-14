@@ -126,6 +126,30 @@
                     <md-table-cell>comID.allowedStudioCreators</md-table-cell>
                     <md-table-cell>{{ originalAllowedStudioCreators }}</md-table-cell>
                 </md-table-row>
+                <md-table-row v-if="allowCustomEmails" @click="updateLoginEmail()">
+                    <md-tooltip
+                        >The email that users get when they request a login code for this comID.
+                        Click to change.</md-tooltip
+                    >
+                    <md-table-cell>comID.loginEmail</md-table-cell>
+                    <md-table-cell>{{
+                        loginEmail ? loginEmail.subject : '(default)'
+                    }}</md-table-cell>
+                </md-table-row>
+                <md-table-row v-if="allowCustomEmails" @click="updateEmailServer()">
+                    <md-tooltip
+                        >The SMTP server that this comID's custom emails are sent through. Click to
+                        change.</md-tooltip
+                    >
+                    <md-table-cell>comID.emailServer</md-table-cell>
+                    <md-table-cell>{{
+                        emailServer
+                            ? `${emailServer.host}:${emailServer.port} (${emailServer.fromAddress})`
+                            : requireCustomEmailServer
+                            ? '(none, required for custom emails)'
+                            : '(default)'
+                    }}</md-table-cell>
+                </md-table-row>
                 <md-table-row v-if="allowComId" @click="updatePlayerConfig()">
                     <md-tooltip
                         >The URL of the bootstrapper that should be used for insts that are created
@@ -501,6 +525,225 @@
                         :md-diameter="20"
                         :md-stroke="2"
                         v-if="isSavingStudio"
+                    >
+                    </md-progress-spinner>
+                    <span v-else>Save</span>
+                </md-button>
+            </md-dialog-actions>
+        </md-dialog>
+
+        <md-dialog
+            :md-active.sync="showUpdateLoginEmail"
+            @md-closed="cancelUpdateLoginEmail()"
+            class="login-email-dialog"
+        >
+            <md-dialog-title> Login Email </md-dialog-title>
+            <md-dialog-content>
+                <p>
+                    Customize the email that users get when they request a login code for this
+                    comID. The text and HTML bodies must include <code v-pre>{{ code }}</code
+                    >.
+                </p>
+                <p v-if="missingRequiredEmailServer" class="login-email-warning">
+                    Users will get the default email until you
+                    <a href="#" @click.prevent="openEmailServerFromLoginEmail()"
+                        >set up an email server</a
+                    >
+                    for this comID.
+                </p>
+                <md-field :class="loginEmailSubjectFieldClass">
+                    <label for="loginEmailSubject">Subject</label>
+                    <md-input
+                        id="loginEmailSubject"
+                        v-model="loginEmailSubject"
+                        type="text"
+                        maxlength="200"
+                    ></md-input>
+                    <field-errors field="comIdConfig.loginEmail.subject" :errors="errors" />
+                </md-field>
+                <md-field :class="loginEmailTextFieldClass">
+                    <label for="loginEmailText">Plain Text Body</label>
+                    <md-textarea
+                        id="loginEmailText"
+                        v-model="loginEmailText"
+                        md-autogrow
+                    ></md-textarea>
+                    <field-errors field="comIdConfig.loginEmail.text" :errors="errors" />
+                </md-field>
+                <md-field :class="loginEmailHtmlFieldClass">
+                    <label for="loginEmailHtml">HTML Body (optional)</label>
+                    <md-textarea
+                        id="loginEmailHtml"
+                        v-model="loginEmailHtml"
+                        class="login-email-html"
+                        md-autogrow
+                    ></md-textarea>
+                    <field-errors field="comIdConfig.loginEmail.html" :errors="errors" />
+                </md-field>
+
+                <h4>Placeholders</h4>
+                <md-table class="login-email-placeholders">
+                    <md-table-row
+                        v-for="placeholder of loginEmailPlaceholders"
+                        :key="placeholder.name"
+                    >
+                        <md-table-cell
+                            ><code>{{ placeholder.token }}</code></md-table-cell
+                        >
+                        <md-table-cell>{{ placeholder.description }}</md-table-cell>
+                    </md-table-row>
+                </md-table>
+
+                <h4>Preview</h4>
+                <div class="login-email-preview-mode">
+                    <md-radio
+                        v-model="loginEmailPreviewMode"
+                        value="html"
+                        :disabled="!loginEmailHtml"
+                        >HTML</md-radio
+                    >
+                    <md-radio v-model="loginEmailPreviewMode" value="text">Plain Text</md-radio>
+                </div>
+                <div class="login-email-preview">
+                    <div class="login-email-preview-subject">
+                        <strong>Subject:</strong> {{ loginEmailPreview.subject }}
+                    </div>
+                    <iframe
+                        v-if="loginEmailPreviewMode === 'html' && loginEmailPreview.html"
+                        class="login-email-preview-html"
+                        sandbox=""
+                        referrerpolicy="no-referrer"
+                        title="HTML email preview"
+                        :srcdoc="loginEmailPreview.html"
+                    ></iframe>
+                    <pre v-else class="login-email-preview-text">{{ loginEmailPreview.text }}</pre>
+                </div>
+                <field-errors :field="null" :errors="errors" />
+            </md-dialog-content>
+            <md-dialog-actions>
+                <md-button
+                    v-if="loginEmail"
+                    class="md-accent"
+                    @click="resetLoginEmail()"
+                    :disabled="isSavingLoginEmail"
+                    >Use Default Email</md-button
+                >
+                <md-button @click="cancelUpdateLoginEmail()">Cancel</md-button>
+                <md-button class="md-primary" @click="saveLoginEmail()">
+                    <md-progress-spinner
+                        md-mode="indeterminate"
+                        :md-diameter="20"
+                        :md-stroke="2"
+                        v-if="isSavingLoginEmail"
+                    >
+                    </md-progress-spinner>
+                    <span v-else>Save</span>
+                </md-button>
+            </md-dialog-actions>
+        </md-dialog>
+
+        <md-dialog
+            :md-active.sync="showUpdateEmailServer"
+            @md-closed="cancelUpdateEmailServer()"
+            class="email-server-dialog"
+        >
+            <md-dialog-title> Email Server </md-dialog-title>
+            <md-dialog-content>
+                <p>
+                    The SMTP server that this comID's custom emails are sent through. Your SMTP
+                    provider (for example your email host, SendGrid, Mailgun or Amazon SES) gives
+                    you these settings. The password is stored on the server and is never shown
+                    again.
+                </p>
+                <md-field :class="emailServerFieldClass('host')">
+                    <label for="emailServerHost">SMTP Host</label>
+                    <md-input
+                        id="emailServerHost"
+                        v-model="emailServerHost"
+                        type="text"
+                        placeholder="smtp.example.com"
+                    ></md-input>
+                    <field-errors field="emailServerConfig.host" :errors="errors" />
+                </md-field>
+                <md-field :class="emailServerFieldClass('port')">
+                    <label for="emailServerPort">Port</label>
+                    <md-select
+                        id="emailServerPort"
+                        v-model="emailServerPort"
+                        @md-selected="onEmailServerPortChanged()"
+                    >
+                        <md-option value="587">587 (STARTTLS)</md-option>
+                        <md-option value="465">465 (TLS)</md-option>
+                        <md-option value="2525">2525 (STARTTLS)</md-option>
+                        <md-option value="25">25 (STARTTLS)</md-option>
+                    </md-select>
+                    <field-errors field="emailServerConfig.port" :errors="errors" />
+                </md-field>
+                <md-checkbox v-model="emailServerSecure"
+                    >Use TLS from the start (usually port 465). Otherwise STARTTLS is
+                    required.</md-checkbox
+                >
+                <md-field :class="emailServerFieldClass('username')">
+                    <label for="emailServerUsername">Username</label>
+                    <md-input
+                        id="emailServerUsername"
+                        v-model="emailServerUsername"
+                        type="text"
+                        autocomplete="off"
+                    ></md-input>
+                    <field-errors field="emailServerConfig.username" :errors="errors" />
+                </md-field>
+                <md-field :class="emailServerFieldClass('password')">
+                    <label for="emailServerPassword">Password</label>
+                    <md-input
+                        id="emailServerPassword"
+                        v-model="emailServerPassword"
+                        type="password"
+                        autocomplete="new-password"
+                        :placeholder="emailServer ? 'Leave blank to keep the current password' : ''"
+                    ></md-input>
+                    <span v-if="emailServer" class="md-helper-text"
+                        >Required again if you change the host, port or username.</span
+                    >
+                    <field-errors field="emailServerConfig.password" :errors="errors" />
+                </md-field>
+                <md-field :class="emailServerFieldClass('fromAddress')">
+                    <label for="emailServerFromAddress">From Email Address</label>
+                    <md-input
+                        id="emailServerFromAddress"
+                        v-model="emailServerFromAddress"
+                        type="email"
+                        placeholder="no-reply@example.com"
+                    ></md-input>
+                    <field-errors field="emailServerConfig.fromAddress" :errors="errors" />
+                </md-field>
+                <md-field :class="emailServerFieldClass('fromName')">
+                    <label for="emailServerFromName">From Display Name (optional)</label>
+                    <md-input
+                        id="emailServerFromName"
+                        v-model="emailServerFromName"
+                        type="text"
+                        maxlength="128"
+                    ></md-input>
+                    <field-errors field="emailServerConfig.fromName" :errors="errors" />
+                </md-field>
+                <field-errors :field="null" :errors="errors" />
+            </md-dialog-content>
+            <md-dialog-actions>
+                <md-button
+                    v-if="emailServer"
+                    class="md-accent"
+                    @click="removeEmailServer()"
+                    :disabled="isSavingEmailServer"
+                    >Remove Email Server</md-button
+                >
+                <md-button @click="cancelUpdateEmailServer()">Cancel</md-button>
+                <md-button class="md-primary" @click="saveEmailServer()">
+                    <md-progress-spinner
+                        md-mode="indeterminate"
+                        :md-diameter="20"
+                        :md-stroke="2"
+                        v-if="isSavingEmailServer"
                     >
                     </md-progress-spinner>
                     <span v-else>Save</span>

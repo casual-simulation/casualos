@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from '@casual-simulation/aux-records/StudioEmailServerConfig';
 import type { PrivacyFeatures, UserRole } from '@casual-simulation/aux-common';
 import { hasValue } from '@casual-simulation/aux-common';
 import type {
@@ -242,6 +243,19 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
     }
 
     getStudioHumeConfig(studioId: string): Promise<HumeConfig | null> {
+        throw new Error('Method not implemented.');
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        return null;
+    }
+
+    updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
         throw new Error('Method not implemented.');
     }
 

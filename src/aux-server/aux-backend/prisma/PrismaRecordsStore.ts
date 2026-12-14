@@ -15,6 +15,8 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from '@casual-simulation/aux-records/StudioEmailServerConfig';
+import { STUDIO_EMAIL_SERVER_CONFIG } from '@casual-simulation/aux-records/StudioEmailServerConfig';
 import { hasValue } from '@casual-simulation/aux-common';
 import type {
     Record,
@@ -258,6 +260,46 @@ export class PrismaRecordsStore implements RecordsStore {
         }
 
         return zodParseConfig(studio.humeConfig, HUME_CONFIG);
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        const studio = await this._client.studio.findUnique({
+            where: {
+                id: studioId,
+            },
+            select: {
+                emailServerConfig: true,
+            },
+        });
+
+        if (!studio) {
+            return null;
+        }
+
+        return (
+            zodParseConfig(
+                studio.emailServerConfig,
+                STUDIO_EMAIL_SERVER_CONFIG
+            ) ?? null
+        );
+    }
+
+    async updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
+        await this._client.studio.update({
+            where: {
+                id: studioId,
+            },
+            data: {
+                emailServerConfig: config
+                    ? (config as Prisma.InputJsonObject)
+                    : Prisma.DbNull,
+            },
+        });
     }
 
     async updateStudioHumeConfig(

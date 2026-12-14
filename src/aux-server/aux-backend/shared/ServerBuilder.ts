@@ -100,6 +100,7 @@ import {
 } from '@casual-simulation/aux-records-aws';
 import type { AuthMessenger } from '@casual-simulation/aux-records/AuthMessenger';
 import { ConsoleAuthMessenger } from '@casual-simulation/aux-records/ConsoleAuthMessenger';
+import { NodemailerCustomEmailSender } from '../email/NodemailerCustomEmailSender';
 import { LivekitController } from '@casual-simulation/aux-records/LivekitController';
 import type { SubscriptionConfiguration } from '@casual-simulation/aux-records/SubscriptionConfiguration';
 import type { DocumentClient } from 'aws-sdk/clients/dynamodb';
@@ -2445,7 +2446,8 @@ export class ServerBuilder implements SubscriptionLike {
             this._privoClient,
             this._relyingParties ?? [],
             this._genericOpenIDClient,
-            this._privo2Client
+            this._privo2Client,
+            new NodemailerCustomEmailSender()
         );
         if (this._serviceAccountsConfig) {
             this._serviceAccountController = new ServiceAccountController({

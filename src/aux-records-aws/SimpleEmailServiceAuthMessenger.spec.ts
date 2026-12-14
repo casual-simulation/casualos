@@ -198,6 +198,123 @@ describe('SimpleEmailServiceAuthMessenger', () => {
                 },
             });
         });
+
+        it.each([
+            [
+                'plain',
+                {
+                    type: 'plain',
+                    subject: 'Test',
+                    body: 'Your code is: {{code}}',
+                } as const,
+            ],
+            [
+                'template',
+                {
+                    type: 'template',
+                    templateArn: 'test-arn',
+                } as const,
+            ],
+        ])(
+            'should send the custom email instead of the %s content when given',
+            async (desc, content) => {
+                messenger = new SimpleEmailServiceAuthMessenger(ses as any, {
+                    content,
+                    fromAddress: 'test@example.com',
+                });
+
+                ses.sendEmail.mockReturnValueOnce(
+                    awsResult({
+                        MessageId: 'test',
+                    })
+                );
+
+                const result = await messenger.sendCode(
+                    'target@example.com',
+                    'email',
+                    '1234',
+                    {
+                        email: {
+                            subject: 'Custom subject',
+                            text: 'Custom code 1234',
+                            html: '<p>Custom code 1234</p>',
+                        },
+                    }
+                );
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(ses.sendEmail).toHaveBeenCalledWith({
+                    Destination: {
+                        ToAddresses: ['target@example.com'],
+                    },
+                    FromEmailAddress: 'test@example.com',
+                    Content: {
+                        Simple: {
+                            Body: {
+                                Text: {
+                                    Data: 'Custom code 1234',
+                                    Charset: 'UTF-8',
+                                },
+                                Html: {
+                                    Data: '<p>Custom code 1234</p>',
+                                    Charset: 'UTF-8',
+                                },
+                            },
+                            Subject: {
+                                Data: 'Custom subject',
+                                Charset: 'UTF-8',
+                            },
+                        },
+                    },
+                });
+            }
+        );
+
+        it('should only send the text body when the custom email has no HTML body', async () => {
+            ses.sendEmail.mockReturnValueOnce(
+                awsResult({
+                    MessageId: 'test',
+                })
+            );
+
+            const result = await messenger.sendCode(
+                'target@example.com',
+                'email',
+                '1234',
+                {
+                    email: {
+                        subject: 'Custom subject',
+                        text: 'Custom code 1234',
+                    },
+                }
+            );
+
+            expect(result).toEqual({
+                success: true,
+            });
+            expect(ses.sendEmail).toHaveBeenCalledWith({
+                Destination: {
+                    ToAddresses: ['target@example.com'],
+                },
+                FromEmailAddress: 'test@example.com',
+                Content: {
+                    Simple: {
+                        Body: {
+                            Text: {
+                                Data: 'Custom code 1234',
+                                Charset: 'UTF-8',
+                            },
+                        },
+                        Subject: {
+                            Data: 'Custom subject',
+                            Charset: 'UTF-8',
+                        },
+                    },
+                },
+            });
+        });
     });
 });
 

@@ -33,12 +33,47 @@ export interface AuthMessenger {
      * @param address The address that the code should be sent to.
      * @param addressType The type of the address.
      * @param code The code that should be sent.
+     * @param options The options for the message.
      */
     sendCode(
         address: string,
         addressType: AddressType,
-        code: string
+        code: string,
+        options?: SendCodeOptions
     ): Promise<SendCodeResult>;
+}
+
+/**
+ * Options for sending a login code.
+ */
+export interface SendCodeOptions {
+    /**
+     * The custom email that should be sent instead of the default email.
+     * Only used when the address type is email, and only by messengers that support custom content.
+     * Messengers that don't support it send the default message.
+     */
+    email?: AuthMessengerEmailContent;
+}
+
+/**
+ * Fully rendered email content.
+ */
+export interface AuthMessengerEmailContent {
+    /**
+     * The subject of the email.
+     */
+    subject: string;
+
+    /**
+     * The plain-text body of the email.
+     */
+    text: string;
+
+    /**
+     * The HTML body of the email.
+     * If omitted, only the plain-text body is sent.
+     */
+    html?: string;
 }
 
 export type SendCodeResult = SendCodeSuccess | SendCodeFailure;

@@ -17,6 +17,8 @@
  */
 import type {
     AuthMessenger,
+    AuthMessengerEmailContent,
+    SendCodeOptions,
     SendCodeResult,
 } from '@casual-simulation/aux-records/AuthMessenger';
 import type { AddressType } from '@casual-simulation/aux-records/AuthStore';
@@ -77,7 +79,8 @@ export class SimpleEmailServiceAuthMessenger implements AuthMessenger {
     async sendCode(
         address: string,
         addressType: AddressType,
-        code: string
+        code: string,
+        options?: SendCodeOptions
     ): Promise<SendCodeResult> {
         try {
             const data = {
@@ -86,7 +89,9 @@ export class SimpleEmailServiceAuthMessenger implements AuthMessenger {
                 addressType: addressType,
             };
             let content: SESEmailContent;
-            if (this._options.content.type === 'template') {
+            if (options?.email) {
+                content = this._customContent(options.email);
+            } else if (this._options.content.type === 'template') {
                 content = {
                     Template: {
                         TemplateArn: this._options.content.templateArn,
@@ -155,6 +160,31 @@ export class SimpleEmailServiceAuthMessenger implements AuthMessenger {
                 errorMessage: 'A server error occurred.',
             };
         }
+    }
+
+    private _customContent(email: AuthMessengerEmailContent): SESEmailContent {
+        return {
+            Simple: {
+                Body: {
+                    Text: {
+                        Data: email.text,
+                        Charset: 'UTF-8',
+                    },
+                    ...(email.html
+                        ? {
+                              Html: {
+                                  Data: email.html,
+                                  Charset: 'UTF-8',
+                              },
+                          }
+                        : {}),
+                },
+                Subject: {
+                    Data: email.subject,
+                    Charset: 'UTF-8',
+                },
+            },
+        };
     }
 }
 
