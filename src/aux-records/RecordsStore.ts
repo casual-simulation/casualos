@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import { z } from 'zod';
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import type { ComIdConfig, ComIdPlayerConfig } from './ComIdConfig';
 import type { PublicRecordKeyPolicy } from '@casual-simulation/aux-common';
 import type {
@@ -230,6 +231,25 @@ export interface RecordsStore {
      * @param config The config that should be updated for the studio.
      */
     updateStudioHumeConfig(studioId: string, config: HumeConfig): Promise<void>;
+
+    /**
+     * Gets the email server config for the studio with the given ID.
+     * Returns null if the studio does not have an email server.
+     * @param studioId The ID of the studio.
+     */
+    getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null>;
+
+    /**
+     * Updates the email server config for the studio with the given ID.
+     * @param studioId The ID of the studio that should be updated.
+     * @param config The config that should be saved for the studio. If null, then the email server is removed.
+     */
+    updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void>;
 
     /**
      * Gets the studio with the given stripe account ID. Returns null if no studio has that stripe account ID.

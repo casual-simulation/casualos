@@ -141,6 +141,21 @@
     -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
     -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
     -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
+-   Added custom login emails for comIDs ([#884](https://github.com/casual-simulation/casualos/issues/884)).
+    -   Studio admins can set the subject, plain-text body and an optional HTML body of the email that users get when they request a login code for the studio's comID (by comID, custom domain or login studio ID).
+    -   Templates support the `{{code}}`, `{{address}}`, `{{comId}}`, `{{studioName}}` and `{{expiresInMinutes}}` placeholders. The text and HTML bodies must include `{{code}}`, unknown placeholders are rejected, and placeholder values are HTML-escaped in the HTML body.
+    -   Added an editor with a placeholder list and a preview to the comID settings on the studio page.
+    -   Stored as `comIdConfig.loginEmail` and set with the `updateStudio` procedure (`PUT /api/v2/studios`).
+    -   Custom emails are controlled per subscription by the new `allowCustomEmails` option in the studio `comId` features. It defaults to `false`. Setting a login email requires comId features with `allowCustomEmails: true`, and if a studio's subscription stops allowing it, the default email is sent again. Clearing a login email is always allowed.
+    -   `updateStudio` now merges `comIdConfig` with the existing config instead of replacing it, so updating `allowedStudioCreators` keeps the login email (and vice versa).
+    -   `AuthMessenger.sendCode()` takes an optional `options.email` with the rendered email. `SimpleEmailServiceAuthMessenger` sends it instead of its configured content. `TextItAuthMessenger` ignores it and sends its normal message.
+    -   Studios can configure their own SMTP email server (host, port, TLS mode, username, password, from address and display name) that their custom emails are sent through.
+        -   Added the `emailServerConfig` property to the `updateStudio` procedure (`PUT /api/v2/studios`). Set it to `null` to remove the server. Setting it requires `allowCustomEmails`.
+        -   The password is never returned. `getStudio` returns the rest of the server settings to studio admins only. When updating, the password can be omitted to keep the saved one, but only if the host, port and username stay the same, so that a saved password can't be sent to a different server.
+        -   Only ports 25, 465, 587 and 2525 are allowed, TLS is always required (implicit TLS or STARTTLS), and the server refuses to connect to hosts that resolve to private, loopback, link-local or other non-public addresses.
+        -   If the studio's email server fails, the default email is sent instead so that users can still sign in.
+        -   Added the `emailServerConfig` column to the `Studio` table (with migrations for CockroachDB and SQLite).
+    -   Added the `requireCustomEmailServer` option to the studio `comId` features. It defaults to `true`, which means custom emails are only sent once the studio has configured its own email server. Set it to `false` to let studios without their own server send custom emails from the server's email address.
 -   Added the `GET /api/v2/config/schema` endpoint, which returns the [JSON Schema](https://json-schema.org/) for the server config.
     -   The endpoint is public and does not require a session key.
     -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
