@@ -170,6 +170,7 @@ describe('RemoteYjsSharedDocument', () => {
                 expect(connection.sentMessages).toEqual([
                     {
                         type: 'repo/watch_branch',
+                        protocol: 'updates',
                         recordName: recordName,
                         inst: 'inst',
                         branch: 'testBranch',

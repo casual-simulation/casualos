@@ -48,6 +48,8 @@ import { device, remote } from '../common/RemoteActions';
 import { connectionInfo } from '../common/ConnectionInfo';
 import type { ConnectionInfo } from '../common/ConnectionInfo';
 import type { TimeSample } from '@casual-simulation/timesync';
+import { Doc, applyUpdate } from 'yjs';
+import { fromByteArray, toByteArray } from 'base64-js';
 
 describe('InstRecordsClient', () => {
     let client: InstRecordsClient;
@@ -390,6 +392,159 @@ describe('InstRecordsClient', () => {
                     updates: ['111', '222'],
                 },
             ]);
+        });
+
+        describe('yjs updates protocol', () => {
+            function createUpdates(count: number): string[] {
+                const doc = new Doc();
+                const updates: string[] = [];
+                doc.on('update', (update: Uint8Array) => {
+                    updates.push(fromByteArray(update));
+                });
+                const map = doc.getMap('test');
+                for (let i = 0; i < count; i++) {
+                    map.set(`key${i}`, i);
+                }
+                return updates;
+            }
+
+            function applyAll(updates: string[]) {
+                const doc = new Doc();
+                for (let u of updates) {
+                    applyUpdate(doc, toByteArray(u));
+                }
+                return doc.getMap('test').toJSON();
+            }
+
+            it('should merge pending yjs updates into a single update after reconnecting', async () => {
+                const watchBranchResult =
+                    new Subject<WatchBranchResultMessage>();
+                connection.events.set(
+                    'repo/watch_branch_result',
+                    watchBranchResult
+                );
+
+                const updates = createUpdates(4);
+                expect(updates.length).toBe(4);
+
+                connection.connect();
+                client
+                    .watchBranchUpdates({
+                        type: 'repo/watch_branch',
+                        recordName: null,
+                        inst: 'abc',
+                        branch: DEFAULT_BRANCH_NAME,
+                        protocol: 'updates',
+                    })
+                    .subscribe();
+
+                watchBranchResult.next({
+                    type: 'repo/watch_branch_result',
+                    success: true,
+                    recordName: null,
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                });
+
+                client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, [
+                    updates[0],
+                ]);
+                client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, [
+                    updates[1],
+                ]);
+
+                connection.disconnect();
+                await waitAsync();
+
+                client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, [
+                    updates[2],
+                    updates[3],
+                ]);
+
+                connection.connect();
+                await waitAsync();
+
+                const sentCount = connection.sentMessages.length;
+
+                watchBranchResult.next({
+                    type: 'repo/watch_branch_result',
+                    success: true,
+                    recordName: null,
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                });
+
+                await waitAsync();
+                const sent = connection.sentMessages.slice(sentCount);
+                expect(sent).toEqual([
+                    {
+                        type: 'repo/add_updates',
+                        recordName: null,
+                        inst: 'abc',
+                        branch: DEFAULT_BRANCH_NAME,
+                        updateId: 4,
+                        updates: [expect.any(String)],
+                    },
+                ]);
+
+                expect(applyAll((sent[0] as any).updates)).toEqual({
+                    key0: 0,
+                    key1: 1,
+                    key2: 2,
+                    key3: 3,
+                });
+            });
+
+            it('should send the updates unmerged if they cannot be merged', async () => {
+                const watchBranchResult =
+                    new Subject<WatchBranchResultMessage>();
+                connection.events.set(
+                    'repo/watch_branch_result',
+                    watchBranchResult
+                );
+
+                connection.connect();
+                client
+                    .watchBranchUpdates({
+                        type: 'repo/watch_branch',
+                        recordName: null,
+                        inst: 'abc',
+                        branch: DEFAULT_BRANCH_NAME,
+                        protocol: 'updates',
+                    })
+                    .subscribe();
+
+                client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['111']);
+                client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['222']);
+
+                const errorSpy = jest
+                    .spyOn(console, 'error')
+                    .mockImplementation(() => {});
+                try {
+                    const sentCount = connection.sentMessages.length;
+                    watchBranchResult.next({
+                        type: 'repo/watch_branch_result',
+                        success: true,
+                        recordName: null,
+                        inst: 'abc',
+                        branch: DEFAULT_BRANCH_NAME,
+                    });
+
+                    await waitAsync();
+                    expect(connection.sentMessages.slice(sentCount)).toEqual([
+                        {
+                            type: 'repo/add_updates',
+                            recordName: null,
+                            inst: 'abc',
+                            branch: DEFAULT_BRANCH_NAME,
+                            updateId: 3,
+                            updates: ['111', '222'],
+                        },
+                    ]);
+                } finally {
+                    errorSpy.mockRestore();
+                }
+            });
         });
 
         it('should allow the first list of atoms even if it is empty', async () => {

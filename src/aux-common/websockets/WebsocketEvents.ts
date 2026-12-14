@@ -366,6 +366,8 @@ export interface WatchBranchMessage {
     /**
      * The protocol that should be used.
      * Currently, "updates" is the only supported protocol.
+     * The "updates" protocol means that the updates are base64 encoded yjs updates.
+     * When set, clients may merge pending updates into a single yjs update before sending them.
      */
     protocol?: 'updates';
 
@@ -384,6 +386,7 @@ export const watchBranchMessageSchema = memoize(() =>
         inst: z.string(),
         branch: z.string(),
         temporary: z.boolean().optional(),
+        protocol: z.literal('updates').optional(),
         markers: z.array(z.string()).optional(),
     })
 );
