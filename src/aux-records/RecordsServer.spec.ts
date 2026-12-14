@@ -23,6 +23,7 @@ import {
     getSessionKey,
     INVALID_ORIGIN_RESULT,
 } from './RecordsServer';
+import { getServerConfigJsonSchema } from './ServerConfig';
 import type {
     GenericHttpHeaders,
     GenericHttpRequest,
@@ -30820,6 +30821,40 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                 },
                 headers: apiCorsHeaders,
             });
+        });
+    });
+
+    describe('GET /api/v2/config/schema', () => {
+        it('should return the JSON schema of the server config', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/config/schema', apiHeaders)
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: getServerConfigJsonSchema(),
+                headers: {
+                    ...apiCorsHeaders,
+                    'content-type': 'application/schema+json',
+                },
+            });
+
+            const body = JSON.parse(result.body as string);
+            expect(body.$schema).toBe(
+                'https://json-schema.org/draft/2020-12/schema'
+            );
+            expect(body.type).toBe('object');
+            expect(body.properties.redis).toBeTruthy();
+        });
+
+        it('should work if the user isnt logged in', async () => {
+            delete apiHeaders['authorization'];
+
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/config/schema', apiHeaders)
+            );
+
+            expect(result.statusCode).toBe(200);
         });
     });
 

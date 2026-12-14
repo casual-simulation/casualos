@@ -1973,6 +1973,22 @@ export function getServerConfigSchema() {
     return serverConfigSchema;
 }
 
+let serverConfigJsonSchema: z.core.JSONSchema.BaseSchema;
+
+/**
+ * Gets the JSON Schema representation of the server config.
+ *
+ * The schema describes the input that the server accepts (i.e. the config before defaults are applied).
+ * Validations that cannot be represented in JSON Schema (like custom refinements and transforms) are left out.
+ */
+export function getServerConfigJsonSchema(): z.core.JSONSchema.BaseSchema {
+    serverConfigJsonSchema ??= z.toJSONSchema(getServerConfigSchema(), {
+        io: 'input',
+        unrepresentable: 'any',
+    });
+    return serverConfigJsonSchema;
+}
+
 export type ServerConfigSchema = ReturnType<typeof constructServerConfigSchema>;
 
 export type ServerConfig = z.infer<

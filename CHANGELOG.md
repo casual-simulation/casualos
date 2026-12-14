@@ -141,9 +141,14 @@
     -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
     -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
     -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
+-   Added the `GET /api/v2/config/schema` endpoint, which returns the [JSON Schema](https://json-schema.org/) for the server config.
+    -   The endpoint is public and does not require a session key.
+    -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
+    -   Added `getServerConfigJsonSchema()` to `@casual-simulation/aux-records`.
 
 ### :bug: Bug Fixes
 
+-   Fixed the `20261209120000_add_service_accounts` and `20261209120000_custom_domain_app_config` migrations failing on CockroachDB with `P3018` / error code `57000` because the `User`, `AuthSession`, and `CustomDomain` tables were schema locked. The migrations now unlock the tables before changing them and lock them again afterwards.
 -   Custom domain verification now proves which studio owns the domain ([#901](https://github.com/casual-simulation/casualos/issues/901)).
     -   A domain is only verified when a TXT record with the studio's verification value exists. A CNAME record that points to the server is no longer enough, because it is the same for every studio.
     -   The TXT record now goes on its own name, `_casualos-verification.<domain>`, so that it doesn't conflict with the CNAME record on the domain ([#837](https://github.com/casual-simulation/casualos/issues/837)). TXT records placed on the domain itself are still accepted.
@@ -161,6 +166,9 @@
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
 -   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
     -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
+-   Fixed the Deploy workflow sometimes producing a broken `pnpm-lock.yaml` when it merges the source branch into the target branch (for example `develop` into `staging`), which made releases fail.
+    -   The merge now takes the source branch's `pnpm-lock.yaml` as a whole instead of merging it hunk by hunk with `-X theirs`. `lerna version` then updates it for the new package versions.
+    -   The workflow now runs `pnpm install --frozen-lockfile` before pushing, so a lockfile that doesn't install is never pushed to the target branch.
 
 ## V4.2.7
 
