@@ -394,6 +394,61 @@ describe('InstRecordsClient', () => {
             ]);
         });
 
+        it('should not send updates while disconnected from a watched branch', async () => {
+            const watchBranchResult = new Subject<WatchBranchResultMessage>();
+            connection.events.set(
+                'repo/watch_branch_result',
+                watchBranchResult
+            );
+
+            connection.connect();
+            client
+                .watchBranchUpdates({
+                    type: 'repo/watch_branch',
+                    recordName: 'myRecord',
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                })
+                .subscribe();
+
+            connection.disconnect();
+            await waitAsync();
+
+            const sentCount = connection.sentMessages.length;
+            client.addUpdates('myRecord', 'abc', DEFAULT_BRANCH_NAME, ['111']);
+
+            expect(connection.sentMessages.slice(sentCount)).toEqual([]);
+
+            connection.connect();
+            await waitAsync();
+
+            watchBranchResult.next({
+                type: 'repo/watch_branch_result',
+                success: true,
+                recordName: 'myRecord',
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+            });
+            await waitAsync();
+
+            expect(connection.sentMessages.slice(sentCount)).toEqual([
+                {
+                    type: 'repo/watch_branch',
+                    recordName: 'myRecord',
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                },
+                {
+                    type: 'repo/add_updates',
+                    recordName: 'myRecord',
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                    updates: ['111'],
+                    updateId: 1,
+                },
+            ]);
+        });
+
         describe('yjs updates protocol', () => {
             function createUpdates(count: number): string[] {
                 const doc = new Doc();
