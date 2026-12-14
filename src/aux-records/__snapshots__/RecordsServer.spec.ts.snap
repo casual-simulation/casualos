@@ -8745,6 +8745,16 @@ Object {
           "recordName": Object {
             "type": "string",
           },
+          "targetUserIds": Object {
+            "maxLength": 1000,
+            "minLength": 1,
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "type": "string",
+            },
+            "type": "array",
+          },
           "topic": Object {
             "nullable": true,
             "optional": true,
@@ -21944,6 +21954,16 @@ Object {
           },
           "recordName": Object {
             "type": "string",
+          },
+          "targetUserIds": Object {
+            "maxLength": 1000,
+            "minLength": 1,
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "type": "string",
+            },
+            "type": "array",
           },
           "topic": Object {
             "nullable": true,

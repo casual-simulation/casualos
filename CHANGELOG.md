@@ -2,7 +2,7 @@
 
 ## V4.2.8
 
-#### Date: 12/10/2026
+#### Date: 12/14/2026
 
 ### :rocket: Features
 
@@ -135,6 +135,12 @@
     -   Added the `casualos service-key generate` and `casualos service-key public-key` CLI commands for creating service keys.
     -   Added `getPublicKeyV1()`, `verifyWithPublicKeyV1()`, `decryptPrivateKeyV1()` and `signWithPrivateKeyV1()` to `@casual-simulation/crypto`.
     -   Added the `isServiceAccount` and `serviceAccountServiceId` columns to the `User` table and the `serviceAccountKeyId` column to the `AuthSession` table (with migrations for CockroachDB and SQLite).
+-   Added the `targetUserIds` option to `os.sendNotification()` and the `POST /api/v2/records/notification/send` endpoint.
+    -   When specified, the notification is only sent to subscribers who are one of the given users. Subscriptions that are not associated with a user (anonymous push subscriptions) are skipped.
+    -   Only the push notifications that are actually sent count against the `maxSentPushNotificationsPerPeriod` limit and the `creditFeePerPushNotificationSent` fee.
+    -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
+    -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
+    -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
 
 ### :bug: Bug Fixes
 
@@ -153,6 +159,8 @@
     -   Websocket connections are accepted from any origin. This is intended: websocket connections are authenticated with a connection token that the client sends in its login message, never with cookies, so a page on another site can't use a visitor's credentials by opening a connection. An `Origin` check would also not stop non-browser clients, which can send any origin.
     -   HTTP requests sent over a websocket connection (`http_request` messages) get the same origin checks as normal HTTP requests, using the origin of the websocket connection. So apps on verified custom domains can use `api` and login procedures over websockets, and other account procedures are refused, just like over HTTP.
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
+-   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
+    -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
 
 ## V4.2.7
 
