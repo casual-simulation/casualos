@@ -17,6 +17,7 @@
  */
 import { WEB_CONFIG_SCHEMA } from '@casual-simulation/aux-common';
 import { z } from 'zod';
+import { LOGIN_EMAIL_TEMPLATE_SCHEMA } from './LoginEmailTemplate';
 
 const ALLOWED_STUDIO_CREATORS_SCHEMA = z.union([
     z.literal('anyone'),
@@ -31,6 +32,11 @@ export const COM_ID_CONFIG_SCHEMA = z.object({
     allowedStudioCreators: ALLOWED_STUDIO_CREATORS_SCHEMA.describe(
         'Who is allowed to create studios in this comId.'
     ),
+    loginEmail: LOGIN_EMAIL_TEMPLATE_SCHEMA.nullable()
+        .optional()
+        .describe(
+            'The custom email that is sent to users when they request a login code for this comId. If null or omitted, then the default email is sent.'
+        ),
 });
 
 export type ComIdConfig = z.infer<typeof COM_ID_CONFIG_SCHEMA>;

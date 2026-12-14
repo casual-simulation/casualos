@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import { cloneDeep, orderBy, sortBy } from 'es-toolkit/compat';
 import { type RegexRule } from './Utils';
 import type {
@@ -275,6 +276,8 @@ export class MemoryStore
     private _sharedPermissions: SharedPermission[] = [];
     private _studioLoomConfigs: Map<string, LoomConfig> = new Map();
     private _studioHumeConfigs: Map<string, HumeConfig> = new Map();
+    private _studioEmailServerConfigs: Map<string, StudioEmailServerConfig> =
+        new Map();
 
     private _loadedPackages: Map<string, LoadedPackage> = new Map();
 
@@ -1367,6 +1370,23 @@ export class MemoryStore
         config: HumeConfig
     ): Promise<void> {
         this._studioHumeConfigs.set(studioId, config);
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        return this._studioEmailServerConfigs.get(studioId) ?? null;
+    }
+
+    async updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
+        if (config) {
+            this._studioEmailServerConfigs.set(studioId, config);
+        } else {
+            this._studioEmailServerConfigs.delete(studioId);
+        }
     }
 
     async getUserPrivacyFeatures(userId: string): Promise<UserPrivacyFeatures> {

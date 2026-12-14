@@ -9061,6 +9061,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -9079,6 +9084,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -9854,6 +9864,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -9872,6 +9887,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -10805,6 +10825,11 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
                                   "type": "boolean",
@@ -10823,6 +10848,11 @@ Object {
                                   "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                   "optional": true,
                                   "type": "number",
+                                },
+                                "requireCustomEmailServer": Object {
+                                  "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                  "optional": true,
+                                  "type": "boolean",
                                 },
                               },
                               "type": "object",
@@ -12807,11 +12837,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -12824,6 +12855,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                 ],
                 "type": "union",
               },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
             },
             "type": "object",
           },
@@ -12831,6 +12883,46 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
             "nullable": true,
             "optional": true,
             "type": "string",
+          },
+          "emailServerConfig": Object {
+            "description": "The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.",
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "fromAddress": Object {
+                "description": "The email address that emails are sent from.",
+                "type": "string",
+              },
+              "fromName": Object {
+                "description": "The display name that emails are sent from.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "host": Object {
+                "description": "The hostname of the SMTP server.",
+                "type": "string",
+              },
+              "password": Object {
+                "description": "The password that is used to log in to the SMTP server. If omitted, then the existing password is kept.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "port": Object {
+                "description": "The port of the SMTP server.",
+                "type": "number",
+              },
+              "secure": Object {
+                "description": "Whether to connect with TLS from the start (usually port 465). If false, the connection must be upgraded with STARTTLS before logging in.",
+                "type": "boolean",
+              },
+              "username": Object {
+                "description": "The username that is used to log in to the SMTP server.",
+                "type": "string",
+              },
+            },
+            "type": "object",
           },
           "humeConfig": Object {
             "nullable": true,
@@ -22283,6 +22375,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -22301,6 +22398,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -23076,6 +23178,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -23094,6 +23201,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -24027,6 +24139,11 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
                                   "type": "boolean",
@@ -24045,6 +24162,11 @@ Object {
                                   "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                   "optional": true,
                                   "type": "number",
+                                },
+                                "requireCustomEmailServer": Object {
+                                  "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                  "optional": true,
+                                  "type": "boolean",
                                 },
                               },
                               "type": "object",
@@ -26029,11 +26151,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -26046,6 +26169,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                 ],
                 "type": "union",
               },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
             },
             "type": "object",
           },
@@ -26053,6 +26197,46 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
             "nullable": true,
             "optional": true,
             "type": "string",
+          },
+          "emailServerConfig": Object {
+            "description": "The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.",
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "fromAddress": Object {
+                "description": "The email address that emails are sent from.",
+                "type": "string",
+              },
+              "fromName": Object {
+                "description": "The display name that emails are sent from.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "host": Object {
+                "description": "The hostname of the SMTP server.",
+                "type": "string",
+              },
+              "password": Object {
+                "description": "The password that is used to log in to the SMTP server. If omitted, then the existing password is kept.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "port": Object {
+                "description": "The port of the SMTP server.",
+                "type": "number",
+              },
+              "secure": Object {
+                "description": "Whether to connect with TLS from the start (usually port 465). If false, the connection must be upgraded with STARTTLS before logging in.",
+                "type": "boolean",
+              },
+              "username": Object {
+                "description": "The username that is used to log in to the SMTP server.",
+                "type": "string",
+              },
+            },
+            "type": "object",
           },
           "humeConfig": Object {
             "nullable": true,

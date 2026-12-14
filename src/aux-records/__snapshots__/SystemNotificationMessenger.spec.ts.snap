@@ -1,5 +1,15 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
+exports[`formatNotificationAsString() should consistently format custom domain notifications 1`] = `
+"A custom domain was verified.
+
+Domain: app.example.com
+Domain ID: test_domain_id
+Studio ID: test_studioId
+comID: test_comId
+Time: 1970-01-01T00:00:00.123Z"
+`;
+
 exports[`formatNotificationAsString() should consistently format file scan notifications 1`] = `
 "A file was scanned for moderation labels.
 

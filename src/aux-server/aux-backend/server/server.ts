@@ -50,6 +50,7 @@ import type { ViewParams } from '@casual-simulation/aux-records/ViewTemplateRend
 import { renderToStringAsync } from 'preact-render-to-string';
 import type { ServerBuilder } from 'aux-backend/shared/ServerBuilder';
 import { conditional } from './middleware';
+import { getClientIpAddress } from './ClientIpAddress';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -290,7 +291,12 @@ export class Server {
         ) {
             this._wsServer.on('connection', (socket, req) => {
                 const id = websocketMessenger.registerConnection(socket);
-                const ip = req.socket.remoteAddress;
+                // Use the same "trust proxy" rules as the express app, so that requests that
+                // come through a trusted proxy (like the ingress) get the real client IP address.
+                const ip = getClientIpAddress(
+                    req,
+                    this._backendApp.get('trust proxy fn')
+                );
                 const origin = req.headers.origin;
                 console.log('[Server] Got connection:', id, ip);
 

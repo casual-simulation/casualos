@@ -2548,6 +2548,507 @@ describe('RecordsController', () => {
             });
         });
 
+        describe('loginEmail', () => {
+            const loginEmail = {
+                subject: 'Sign in to {{studioName}}',
+                text: 'Your code is {{code}}',
+                html: '<p>Your code is {{code}}</p>',
+            };
+
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withComId({
+                                    allowed: true,
+                                    allowCustomEmails: true,
+                                })
+                        )
+                );
+            });
+
+            it('should be able to set the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail,
+                });
+            });
+
+            it('should default allowedStudioCreators to only-members when the studio has no comId config', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should keep the login email when updating other comId settings', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            allowedStudioCreators: 'only-members',
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should be able to clear the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail: null,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
+            });
+
+            it.each([
+                ['comId features are not allowed', null],
+                ['allowCustomEmails is omitted', { allowed: true }],
+                [
+                    'allowCustomEmails is false',
+                    { allowed: true, allowCustomEmails: false },
+                ],
+            ])(
+                'should return not_authorized when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) => {
+                                const s = sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures();
+                                return comIdFeatures
+                                    ? s.withComId(comIdFeatures)
+                                    : s;
+                            })
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail,
+                            },
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    });
+
+                    const studio = await store.getStudioById('studioId');
+                    expect(studio.comIdConfig).toBeUndefined();
+                }
+            );
+
+            it('should allow clearing the login email when custom emails are not allowed', async () => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub.withTier('tier1').withAllDefaultFeatures()
+                        )
+                );
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail: null,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
+            });
+
+            it('should return not_authorized if the user is not an admin of the studio', async () => {
+                await store.saveNewUser({
+                    id: 'otherUserId',
+                    email: 'other@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'otherUserId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'otherUserId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to update this studio.',
+                });
+            });
+        });
+
+        describe('emailServerConfig', () => {
+            const server = {
+                host: 'smtp.example.com',
+                port: 587,
+                secure: false,
+                username: 'user',
+                password: 'password',
+                fromAddress: 'login@example.com',
+                fromName: 'My Studio',
+            };
+
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withComId({
+                                    allowed: true,
+                                    allowCustomEmails: true,
+                                })
+                        )
+                );
+            });
+
+            it('should save the email server', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: server,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual(server);
+            });
+
+            it('should require a password when the studio has no email server', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: {
+                            ...server,
+                            password: undefined,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The password is required.',
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
+            it('should keep the existing password when it is omitted and the host, port, and username are the same', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: {
+                            ...server,
+                            password: null,
+                            fromAddress: 'other@example.com',
+                            fromName: null,
+                            secure: true,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual({
+                    ...server,
+                    fromAddress: 'other@example.com',
+                    fromName: null,
+                    secure: true,
+                });
+            });
+
+            it.each([
+                ['host', { host: 'attacker.example.com' }],
+                ['port', { port: 465 }],
+                ['username', { username: 'other' }],
+            ])(
+                'should require the password again when the %s changes',
+                async (desc, change) => {
+                    await store.updateStudioEmailServerConfig(
+                        'studioId',
+                        server
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            emailServerConfig: {
+                                ...server,
+                                ...change,
+                                password: undefined,
+                            },
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The password must be entered again when the host, port, or username of the email server changes.',
+                    });
+                    expect(
+                        await store.getStudioEmailServerConfig('studioId')
+                    ).toEqual(server);
+                }
+            );
+
+            it('should be able to remove the email server', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: null,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
+            it('should not change the email server when it is omitted', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        displayName: 'new name',
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual(server);
+            });
+
+            it.each([
+                ['comId features are not allowed', null],
+                ['allowCustomEmails is omitted', { allowed: true }],
+            ])(
+                'should return not_authorized when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) => {
+                                const s = sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures();
+                                return comIdFeatures
+                                    ? s.withComId(comIdFeatures)
+                                    : s;
+                            })
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            emailServerConfig: server,
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    });
+                    expect(
+                        await store.getStudioEmailServerConfig('studioId')
+                    ).toBeNull();
+                }
+            );
+
+            it('should return not_authorized if the user is not an admin of the studio', async () => {
+                await store.saveNewUser({
+                    id: 'otherUserId',
+                    email: 'other@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'otherUserId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'otherUserId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: server,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to update this studio.',
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+        });
+
         it('should be able to update the loom config', async () => {
             await store.updateStudio({
                 id: 'studioId',
@@ -2732,6 +3233,62 @@ describe('RecordsController', () => {
                 },
                 'userId'
             );
+        });
+
+        describe('emailServerConfig', () => {
+            beforeEach(async () => {
+                await store.updateStudioEmailServerConfig('studioId', {
+                    host: 'smtp.example.com',
+                    port: 465,
+                    secure: true,
+                    username: 'user',
+                    password: 'secret-password',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+            });
+
+            it('should return the email server without the password to admins', async () => {
+                const result = await manager.getStudio('studioId', 'userId');
+
+                expect(result.success).toBe(true);
+                if (result.success === false) {
+                    return;
+                }
+                expect(result.studio.emailServerConfig).toEqual({
+                    host: 'smtp.example.com',
+                    port: 465,
+                    secure: true,
+                    username: 'user',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+                expect(JSON.stringify(result)).not.toContain('secret-password');
+            });
+
+            it('should not return the email server to members', async () => {
+                await store.saveNewUser({
+                    id: 'memberId',
+                    email: 'member@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'memberId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.getStudio('studioId', 'memberId');
+
+                expect(result.success).toBe(true);
+                if (result.success === false) {
+                    return;
+                }
+                expect(result.studio.emailServerConfig).toBeUndefined();
+            });
         });
 
         it('should return the studio', async () => {
@@ -6047,6 +6604,43 @@ describe('RecordsController', () => {
             );
         });
 
+        it('should send a custom_domain created notification', async () => {
+            domainNameValidator.getVerificationDNSRecord.mockResolvedValue(
+                success([])
+            );
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'example.com',
+            });
+
+            expect(result).toEqual(success([]));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'created',
+                    recordName: null,
+                    resourceId: 'test-domain-id',
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a notification if the domain could not be added', async () => {
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'https://example.com/path',
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should return domain_already_verified if another studio has already verified the domain', async () => {
             await store.addStudio({
                 id: 'other-studio',
@@ -6552,6 +7146,63 @@ describe('RecordsController', () => {
 
             const domains = await store.listCustomDomainsByStudioId(studioId);
             expect(domains).toHaveLength(0);
+        });
+
+        it('should send a custom_domain deleted notification', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success(undefined));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'deleted',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should still delete the domain if the notification fails', async () => {
+            const errorSpy = jest
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            const sendSpy = jest
+                .spyOn(store, 'sendRecordNotification')
+                .mockRejectedValue(new Error('failed'));
+
+            try {
+                const result = await manager.deleteCustomDomain({
+                    userId,
+                    customDomainId: domainId,
+                });
+
+                expect(result).toEqual(success(undefined));
+                expect(sendSpy).toHaveBeenCalled();
+                expect(errorSpy).toHaveBeenCalled();
+                expect(
+                    await store.listCustomDomainsByStudioId(studioId)
+                ).toHaveLength(0);
+            } finally {
+                sendSpy.mockRestore();
+                errorSpy.mockRestore();
+            }
+        });
+
+        it('should not send a notification if the user is not authorized', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId: 'other-user',
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
         });
 
         it('should work with users who have admin role in the studio', async () => {
@@ -7394,6 +8045,65 @@ describe('RecordsController', () => {
             expect(domain?.verified).toBe(true);
         });
 
+        it('should send a custom_domain verified notification', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'verified',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a verified notification if the domain was already verified', async () => {
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
+        it('should not send a notification if verification fails', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(
+                failure({
+                    errorCode: 'invalid_request',
+                    errorMessage: 'DNS verification record not found.',
+                })
+            );
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should use the stored expectedHostName', async () => {
             await store.saveCustomDomain({
                 id: domainId,
@@ -7702,6 +8412,7 @@ describe('RecordsController', () => {
             expect(
                 await store.getVerifiedCustomDomainByName('one.example.com')
             ).not.toBe(null);
+            expect(store.recordsNotifications).toEqual([]);
         });
 
         it('should unverify a domain after the configured number of failed checks in a row', async () => {
@@ -7751,6 +8462,19 @@ describe('RecordsController', () => {
                 verified: true,
                 consecutiveFailedChecks: 0,
             });
+
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'unverified',
+                    recordName: null,
+                    resourceId: 'domain-1',
+                    domainName: 'one.example.com',
+                    studioId,
+                    comId: null,
+                    timeMs: 1000,
+                },
+            ]);
 
             // Unverified domains are no longer checked
             domainNameValidator.validateDomainName.mockClear();
