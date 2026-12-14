@@ -161,6 +161,9 @@
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
 -   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
     -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
+-   Fixed the Deploy workflow sometimes producing a broken `pnpm-lock.yaml` when it merges the source branch into the target branch (for example `develop` into `staging`), which made releases fail.
+    -   The merge now takes the source branch's `pnpm-lock.yaml` as a whole instead of merging it hunk by hunk with `-X theirs`. `lerna version` then updates it for the new package versions.
+    -   The workflow now runs `pnpm install --frozen-lockfile` before pushing, so a lockfile that doesn't install is never pushed to the target branch.
 
 ## V4.2.7
 
