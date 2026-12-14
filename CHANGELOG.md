@@ -156,9 +156,16 @@
         -   If the studio's email server fails, the default email is sent instead so that users can still sign in.
         -   Added the `emailServerConfig` column to the `Studio` table (with migrations for CockroachDB and SQLite).
     -   Added the `requireCustomEmailServer` option to the studio `comId` features. It defaults to `true`, which means custom emails are only sent once the studio has configured its own email server. Set it to `false` to let studios without their own server send custom emails from the server's email address.
+-   Added the `GET /api/v2/config/schema` endpoint, which returns the [JSON Schema](https://json-schema.org/) for the server config.
+    -   The endpoint is public and does not require a session key.
+    -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
+    -   Added `getServerConfigJsonSchema()` to `@casual-simulation/aux-records`.
 
 ### :bug: Bug Fixes
 
+-   Fixed websocket connections ignoring the `server.proxy.trust` setting. The client IP address of a websocket connection (used for rate limiting and logging) was always the address of the closest proxy, so all clients behind a load balancer or ingress shared one rate limit. Websocket connections now get their client IP address the same way HTTP requests do, by following the `X-Forwarded-For` header through trusted proxies.
+-   Fixed an issue where an error while handling a websocket connect, message, or disconnect (for example a database connection pool timeout) would crash the server with an unhandled promise rejection. These errors are now caught and logged.
+-   Fixed the `20261209120000_add_service_accounts` and `20261209120000_custom_domain_app_config` migrations failing on CockroachDB with `P3018` / error code `57000` because the `User`, `AuthSession`, and `CustomDomain` tables were schema locked. The migrations now unlock the tables before changing them and lock them again afterwards.
 -   Custom domain verification now proves which studio owns the domain ([#901](https://github.com/casual-simulation/casualos/issues/901)).
     -   A domain is only verified when a TXT record with the studio's verification value exists. A CNAME record that points to the server is no longer enough, because it is the same for every studio.
     -   The TXT record now goes on its own name, `_casualos-verification.<domain>`, so that it doesn't conflict with the CNAME record on the domain ([#837](https://github.com/casual-simulation/casualos/issues/837)). TXT records placed on the domain itself are still accepted.
@@ -176,6 +183,9 @@
     -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
 -   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
     -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
+-   Fixed the Deploy workflow sometimes producing a broken `pnpm-lock.yaml` when it merges the source branch into the target branch (for example `develop` into `staging`), which made releases fail.
+    -   The merge now takes the source branch's `pnpm-lock.yaml` as a whole instead of merging it hunk by hunk with `-X theirs`. `lerna version` then updates it for the new package versions.
+    -   The workflow now runs `pnpm install --frozen-lockfile` before pushing, so a lockfile that doesn't install is never pushed to the target branch.
 
 ## V4.2.7
 

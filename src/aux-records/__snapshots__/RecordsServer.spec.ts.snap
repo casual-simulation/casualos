@@ -2361,6 +2361,18 @@ Object {
     },
     Object {
       "http": Object {
+        "method": "GET",
+        "path": "/api/v2/config/schema",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "getServerConfigSchema",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
         "method": "POST",
         "path": "/api/v2/stripe/login",
       },
@@ -15660,6 +15672,18 @@ Object {
       },
       "name": "getSearchCollection",
       "origins": "api",
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
+        "path": "/api/v2/config/schema",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "getServerConfigSchema",
+      "origins": true,
     },
     Object {
       "http": Object {
