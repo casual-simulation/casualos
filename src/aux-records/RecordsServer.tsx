@@ -108,6 +108,7 @@ import type {
 import { getStatusCode } from '@casual-simulation/aux-common';
 import type { ModerationController } from './ModerationController';
 import { COM_ID_CONFIG_SCHEMA, COM_ID_PLAYER_CONFIG } from './ComIdConfig';
+import { STUDIO_EMAIL_SERVER_CONFIG_INPUT } from './StudioEmailServerConfig';
 import type { LoomController } from './LoomController';
 import type { LinkPreviewController } from './LinkPreviewController';
 import type { Tracer } from '@opentelemetry/api';
@@ -5955,6 +5956,12 @@ export class RecordsServer {
                                 'The configuration that can be used by studios to setup loom.'
                             ),
                         humeConfig: HUME_CONFIG.optional().nullable(),
+                        emailServerConfig:
+                            STUDIO_EMAIL_SERVER_CONFIG_INPUT.optional()
+                                .nullable()
+                                .describe(
+                                    'The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.'
+                                ),
                         playerWebManifest: WEB_MANIFEST_SCHEMA.optional()
                             .nullable()
                             .describe(
@@ -5972,6 +5979,7 @@ export class RecordsServer {
                             playerConfig,
                             loomConfig,
                             humeConfig,
+                            emailServerConfig,
                             playerWebManifest,
                         },
                         context
@@ -5998,6 +6006,7 @@ export class RecordsServer {
                                 playerConfig,
                                 loomConfig,
                                 humeConfig,
+                                emailServerConfig,
                                 playerWebManifest,
                             },
                         });

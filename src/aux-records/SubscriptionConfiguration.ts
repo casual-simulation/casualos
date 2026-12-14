@@ -723,6 +723,12 @@ export const getSubscriptionFeaturesSchema = memoize(() =>
                     .describe(
                         'Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.'
                     ),
+                requireCustomEmailServer: z
+                    .boolean()
+                    .optional()
+                    .describe(
+                        "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true."
+                    ),
             })
             .optional()
             .prefault({
@@ -1758,6 +1764,13 @@ export interface StudioComIdFeaturesConfiguration {
      * Defaults to false.
      */
     allowCustomEmails?: boolean;
+
+    /**
+     * Whether the studio has to configure its own email (SMTP) server before its custom emails are sent.
+     * If true and the studio has no email server, then the default emails are sent instead.
+     * Defaults to true.
+     */
+    requireCustomEmailServer?: boolean;
 
     /**
      * The maximum number of studios that are allowed to be created in this comId.

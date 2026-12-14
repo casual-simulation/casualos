@@ -15,6 +15,11 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type {
+    StudioEmailServerConfig,
+    StudioEmailServerConfigInput,
+    StudioEmailServerInfo,
+} from './StudioEmailServerConfig';
 import type { Privo2ClientInterface } from './Privo2Client';
 import type {
     ListedRecord,
@@ -1164,7 +1169,13 @@ export class RecordsController {
         request: UpdateStudioRequest
     ): Promise<UpdateStudioResult> {
         try {
-            const { id, loomConfig, humeConfig, ...updates } = request.studio;
+            const {
+                id,
+                loomConfig,
+                humeConfig,
+                emailServerConfig,
+                ...updates
+            } = request.studio;
             const existingStudio = await this._store.getStudioById(
                 request.studio.id
             );
@@ -1206,31 +1217,69 @@ export class RecordsController {
                 };
             }
 
-            if (updates.comIdConfig) {
-                if (updates.comIdConfig.loginEmail) {
-                    const config =
-                        await this._config.getSubscriptionConfiguration();
-                    const features = getComIdFeatures(
-                        config,
-                        existingStudio.subscriptionStatus,
-                        existingStudio.subscriptionId,
-                        existingStudio.subscriptionPeriodStartMs,
-                        existingStudio.subscriptionPeriodEndMs
-                    );
+            const settingCustomEmails =
+                !!updates.comIdConfig?.loginEmail || !!emailServerConfig;
+            if (settingCustomEmails) {
+                const config =
+                    await this._config.getSubscriptionConfiguration();
+                const features = getComIdFeatures(
+                    config,
+                    existingStudio.subscriptionStatus,
+                    existingStudio.subscriptionId,
+                    existingStudio.subscriptionPeriodStartMs,
+                    existingStudio.subscriptionPeriodEndMs
+                );
 
+                if (!features.allowed || features.allowCustomEmails !== true) {
+                    return {
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    };
+                }
+            }
+
+            let finalEmailServerConfig: StudioEmailServerConfig | null = null;
+            if (emailServerConfig) {
+                let password = emailServerConfig.password;
+                if (!password) {
+                    // The password can only be kept if the server and username stay the same.
+                    // Otherwise, changing the host would send the saved password to the new host.
+                    const existingServer =
+                        await this._store.getStudioEmailServerConfig(
+                            existingStudio.id
+                        );
                     if (
-                        !features.allowed ||
-                        features.allowCustomEmails !== true
+                        existingServer &&
+                        existingServer.host === emailServerConfig.host &&
+                        existingServer.port === emailServerConfig.port &&
+                        existingServer.username === emailServerConfig.username
                     ) {
+                        password = existingServer.password;
+                    } else {
                         return {
                             success: false,
-                            errorCode: 'not_authorized',
-                            errorMessage:
-                                'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                            errorCode: 'unacceptable_request',
+                            errorMessage: existingServer
+                                ? 'The password must be entered again when the host, port, or username of the email server changes.'
+                                : 'The password is required.',
                         };
                     }
                 }
 
+                finalEmailServerConfig = {
+                    host: emailServerConfig.host,
+                    port: emailServerConfig.port,
+                    secure: emailServerConfig.secure,
+                    username: emailServerConfig.username,
+                    password,
+                    fromAddress: emailServerConfig.fromAddress,
+                    fromName: emailServerConfig.fromName ?? null,
+                };
+            }
+
+            if (updates.comIdConfig) {
                 // Merge the comId config so that updating one setting doesn't clear the others.
                 final.comIdConfig = {
                     ...(existingStudio.comIdConfig ?? {}),
@@ -1250,6 +1299,13 @@ export class RecordsController {
 
             if (humeConfig) {
                 await this._store.updateStudioHumeConfig(final.id, humeConfig);
+            }
+
+            if (emailServerConfig !== undefined) {
+                await this._store.updateStudioEmailServerConfig(
+                    final.id,
+                    finalEmailServerConfig
+                );
             }
 
             return {
@@ -1307,6 +1363,23 @@ export class RecordsController {
                     errorMessage:
                         'You are not authorized to access this studio.',
                 };
+            }
+
+            let emailServerConfig: StudioEmailServerInfo | null = null;
+            if (assignments.some((a) => a.role === 'admin')) {
+                const server = await this._store.getStudioEmailServerConfig(
+                    studio.id
+                );
+                if (server) {
+                    emailServerConfig = {
+                        host: server.host,
+                        port: server.port,
+                        secure: server.secure,
+                        username: server.username,
+                        fromAddress: server.fromAddress,
+                        fromName: server.fromName ?? null,
+                    };
+                }
             }
 
             let comIdFeatures: StudioComIdFeaturesConfiguration = {
@@ -1413,6 +1486,7 @@ export class RecordsController {
                         studio.stripeAccountRequirementsStatus ?? null,
                     loomFeatures,
                     humeFeatures,
+                    ...(emailServerConfig ? { emailServerConfig } : {}),
                 },
             };
         } catch (err) {
@@ -3552,6 +3626,14 @@ export interface UpdateStudioRequest {
          * If omitted, then the Hume configuration will not be updated.
          */
         humeConfig?: HumeConfig;
+
+        /**
+         * The SMTP server that the studio uses to send its custom emails.
+         * If the password is omitted, then the existing password is kept, as long as the host, port, and username don't change.
+         * If null, then the email server is removed.
+         * If omitted, then the email server will not be updated.
+         */
+        emailServerConfig?: StudioEmailServerConfigInput | null;
     };
 }
 
@@ -3565,6 +3647,7 @@ export interface UpdateStudioFailure {
     success: false;
     errorCode:
         | 'studio_not_found'
+        | 'unacceptable_request'
         | NotLoggedInError
         | NotAuthorizedError
         | ServerError;
@@ -3623,6 +3706,13 @@ export interface StudioData {
      * The studio's hume configuration.
      */
     humeConfig?: Omit<HumeConfig, 'secretKey'>;
+
+    /**
+     * The SMTP server that the studio uses to send its custom emails.
+     * The password is never returned.
+     * Only included for studio admins.
+     */
+    emailServerConfig?: StudioEmailServerInfo | null;
 
     /**
      * The comId features that this studio has access to.

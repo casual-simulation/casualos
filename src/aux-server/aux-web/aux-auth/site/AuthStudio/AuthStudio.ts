@@ -44,6 +44,7 @@ import type {
     LoginEmailPlaceholder,
     LoginEmailTemplate,
 } from '@casual-simulation/aux-records/LoginEmailTemplate';
+import type { StudioEmailServerInfo } from '@casual-simulation/aux-records/StudioEmailServerConfig';
 // LoginEmailTemplate only depends on zod, so it is safe to bundle for the preview.
 /* eslint-disable casualos/no-non-type-imports */
 import {
@@ -182,6 +183,20 @@ export default class AuthStudio extends Vue {
     loginEmailText: string = '';
     loginEmailHtml: string = '';
     loginEmailPreviewMode: 'html' | 'text' = 'html';
+
+    /**
+     * The email server that is currently saved for the studio (without the password).
+     */
+    emailServer: StudioEmailServerInfo = null;
+    showUpdateEmailServer: boolean = false;
+    isSavingEmailServer: boolean = false;
+    emailServerHost: string = '';
+    emailServerPort: string = '587';
+    emailServerSecure: boolean = false;
+    emailServerUsername: string = '';
+    emailServerPassword: string = '';
+    emailServerFromAddress: string = '';
+    emailServerFromName: string = '';
     comIdRequestPending: boolean = false;
     showUpdateLoomConfig: boolean = false;
     showUpdateHumeConfig: boolean = false;
@@ -341,6 +356,23 @@ export default class AuthStudio extends Vue {
             this.comIdFeatures?.allowed &&
             this.comIdFeatures?.allowCustomEmails === true
         );
+    }
+
+    get requireCustomEmailServer() {
+        return this.comIdFeatures?.requireCustomEmailServer ?? true;
+    }
+
+    /**
+     * Whether custom emails are not sent because the studio needs its own email server first.
+     */
+    get missingRequiredEmailServer() {
+        return this.requireCustomEmailServer && !this.emailServer;
+    }
+
+    emailServerFieldClass(field: string) {
+        return this.errors.some((e) => e.for === `emailServerConfig.${field}`)
+            ? 'md-invalid'
+            : '';
     }
 
     get loginEmailPlaceholders(): {
@@ -935,6 +967,7 @@ export default class AuthStudio extends Vue {
                         result.studio.comIdConfig?.allowedStudioCreators ??
                         'anyone';
                 this.loginEmail = result.studio.comIdConfig?.loginEmail ?? null;
+                this.emailServer = result.studio.emailServerConfig ?? null;
                 this.originalAb1BootstrapUrl = this.ab1BootstrapUrl =
                     result.studio.playerConfig?.ab1BootstrapURL ?? null;
                 this.originalArcGisApiKey = this.arcGisApiKey =
@@ -1131,6 +1164,82 @@ export default class AuthStudio extends Vue {
 
     async resetLoginEmail() {
         await this._setLoginEmail(null);
+    }
+
+    updateEmailServer() {
+        const server = this.emailServer;
+        this.emailServerHost = server?.host ?? '';
+        this.emailServerPort = String(server?.port ?? 587);
+        this.emailServerSecure = server?.secure ?? false;
+        this.emailServerUsername = server?.username ?? '';
+        this.emailServerPassword = '';
+        this.emailServerFromAddress = server?.fromAddress ?? '';
+        this.emailServerFromName = server?.fromName ?? '';
+        this.errors = [];
+        this.showUpdateEmailServer = true;
+    }
+
+    openEmailServerFromLoginEmail() {
+        this.showUpdateLoginEmail = false;
+        this.updateEmailServer();
+    }
+
+    cancelUpdateEmailServer() {
+        this.showUpdateEmailServer = false;
+        this.emailServerPassword = '';
+        this.errors = [];
+    }
+
+    onEmailServerPortChanged() {
+        // Port 465 uses TLS from the start, the other ports upgrade the connection with STARTTLS.
+        this.emailServerSecure = this.emailServerPort === '465';
+    }
+
+    async saveEmailServer() {
+        await this._setEmailServer({
+            host: this.emailServerHost.trim(),
+            port: Number(this.emailServerPort),
+            secure: this.emailServerSecure,
+            username: this.emailServerUsername,
+            password: this.emailServerPassword || undefined,
+            fromAddress: this.emailServerFromAddress.trim(),
+            fromName: this.emailServerFromName.trim() || null,
+        });
+    }
+
+    async removeEmailServer() {
+        await this._setEmailServer(null);
+    }
+
+    private async _setEmailServer(
+        emailServerConfig: RecordsClientInputs['updateStudio']['emailServerConfig']
+    ) {
+        try {
+            this.isSavingEmailServer = true;
+            this.errors = [];
+            const result = await authManager.client.updateStudio({
+                id: this.studioId,
+                emailServerConfig,
+            });
+
+            this.errors = getFormErrors(result);
+            if (result.success) {
+                this.emailServer = emailServerConfig
+                    ? {
+                          host: emailServerConfig.host,
+                          port: emailServerConfig.port,
+                          secure: emailServerConfig.secure,
+                          username: emailServerConfig.username,
+                          fromAddress: emailServerConfig.fromAddress,
+                          fromName: emailServerConfig.fromName ?? null,
+                      }
+                    : null;
+                this.emailServerPassword = '';
+                this.showUpdateEmailServer = false;
+            }
+        } finally {
+            this.isSavingEmailServer = false;
+        }
     }
 
     private async _setLoginEmail(loginEmail: LoginEmailTemplate | null) {

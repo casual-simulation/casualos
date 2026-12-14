@@ -133,3 +133,12 @@ h2 {
     white-space: pre-wrap;
     margin: 0;
 }
+
+.login-email-warning {
+    color: #b26a00;
+}
+
+.email-server-dialog {
+    min-width: 400px;
+    max-width: 600px;
+}

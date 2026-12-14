@@ -149,6 +149,13 @@
     -   Custom emails are controlled per subscription by the new `allowCustomEmails` option in the studio `comId` features. It defaults to `false`. Setting a login email requires comId features with `allowCustomEmails: true`, and if a studio's subscription stops allowing it, the default email is sent again. Clearing a login email is always allowed.
     -   `updateStudio` now merges `comIdConfig` with the existing config instead of replacing it, so updating `allowedStudioCreators` keeps the login email (and vice versa).
     -   `AuthMessenger.sendCode()` takes an optional `options.email` with the rendered email. `SimpleEmailServiceAuthMessenger` sends it instead of its configured content. `TextItAuthMessenger` ignores it and sends its normal message.
+    -   Studios can configure their own SMTP email server (host, port, TLS mode, username, password, from address and display name) that their custom emails are sent through.
+        -   Added the `emailServerConfig` property to the `updateStudio` procedure (`PUT /api/v2/studios`). Set it to `null` to remove the server. Setting it requires `allowCustomEmails`.
+        -   The password is never returned. `getStudio` returns the rest of the server settings to studio admins only. When updating, the password can be omitted to keep the saved one, but only if the host, port and username stay the same, so that a saved password can't be sent to a different server.
+        -   Only ports 25, 465, 587 and 2525 are allowed, TLS is always required (implicit TLS or STARTTLS), and the server refuses to connect to hosts that resolve to private, loopback, link-local or other non-public addresses.
+        -   If the studio's email server fails, the default email is sent instead so that users can still sign in.
+        -   Added the `emailServerConfig` column to the `Studio` table (with migrations for CockroachDB and SQLite).
+    -   Added the `requireCustomEmailServer` option to the studio `comId` features. It defaults to `true`, which means custom emails are only sent once the studio has configured its own email server. Set it to `false` to let studios without their own server send custom emails from the server's email address.
 
 ### :bug: Bug Fixes
 

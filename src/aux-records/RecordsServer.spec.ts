@@ -28372,6 +28372,109 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                 });
             });
 
+            it('should save the email server and never return its password', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            emailServerConfig: {
+                                host: 'smtp.example.com',
+                                port: 587,
+                                secure: false,
+                                username: 'user',
+                                password: 'secret-password',
+                                fromAddress: 'login@example.com',
+                                fromName: 'My Studio',
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: {
+                        success: true,
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual({
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    password: 'secret-password',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+
+                const getResult = await server.handleHttpRequest(
+                    httpGet(
+                        `/api/v2/studios?studioId=${'studioId'}`,
+                        authenticatedHeaders
+                    )
+                );
+                const body = await getResult.body;
+                expect(getResult.statusCode).toBe(200);
+                expect(body).not.toContain('secret-password');
+                expect(
+                    JSON.parse(body as string).studio.emailServerConfig
+                ).toEqual({
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+            });
+
+            it('should reject email servers on ports that are not allowed', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            emailServerConfig: {
+                                host: 'smtp.example.com',
+                                port: 6379,
+                                secure: false,
+                                username: 'user',
+                                password: 'password',
+                                fromAddress: 'login@example.com',
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 400,
+                    body: {
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The request was invalid. One or more fields were invalid.',
+                        issues: [
+                            {
+                                code: 'custom',
+                                message:
+                                    'The port must be one of 25, 465, 587, 2525.',
+                                path: ['emailServerConfig', 'port'],
+                            },
+                        ],
+                    },
+                    headers: accountCorsHeaders,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
             it('should reject login emails that do not include the code', async () => {
                 const result = await server.handleHttpRequest(
                     httpPut(

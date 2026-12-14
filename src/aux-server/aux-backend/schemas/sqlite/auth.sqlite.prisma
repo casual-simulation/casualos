@@ -334,6 +334,10 @@ model Studio {
     // The hume apiKey and secretKey for this studio.
     humeConfig Json?
 
+    // The SMTP server that this studio uses to send its custom emails (host, port, credentials and sender).
+    // The password is never returned by the API.
+    emailServerConfig Json?
+
     records Record[]
     assignments StudioAssignment[]
 

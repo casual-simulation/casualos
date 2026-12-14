@@ -41,6 +41,7 @@ import {
     formatV1SessionKey,
     generateV1ConnectionToken,
 } from '@casual-simulation/aux-common';
+import { MemoryCustomEmailSender } from './MemoryCustomEmailSender';
 import { MemoryAuthMessenger } from './MemoryAuthMessenger';
 import { v4 as uuid } from 'uuid';
 import { randomBytes } from 'tweetnacl';
@@ -1570,11 +1571,26 @@ describe('AuthController', () => {
         describe('custom login emails', () => {
             const salt = new Uint8Array([1, 2, 3]);
             const code = new Uint8Array([4, 5, 6, 7]);
+            let emailSender: MemoryCustomEmailSender;
 
             beforeEach(async () => {
+                emailSender = new MemoryCustomEmailSender();
+                controller = new AuthController(
+                    store,
+                    messenger,
+                    store,
+                    store,
+                    privoClient,
+                    [relyingParty],
+                    genericOpenIDClient,
+                    null,
+                    emailSender
+                );
+
                 store.subscriptionConfiguration.defaultFeatures.studio.comId = {
                     allowed: true,
                     allowCustomEmails: true,
+                    requireCustomEmailServer: false,
                 };
 
                 await store.addStudio({
@@ -1768,6 +1784,191 @@ describe('AuthController', () => {
                         },
                     },
                 ]);
+            });
+
+            describe('email servers', () => {
+                const server = {
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    password: 'password',
+                    fromAddress: 'login@studio1.example.com',
+                    fromName: 'Studio 1',
+                };
+
+                it('should send the custom email through the studio email server', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([]);
+                    expect(emailSender.emails).toEqual([
+                        {
+                            server,
+                            message: {
+                                to: 'test@example.com',
+                                subject: 'Sign in to Studio <1>',
+                                text: `Your code for comId1 is ${codeNumber(
+                                    code
+                                )}. It expires in 5 minutes. Sent to test@example.com.`,
+                                html: `<p>Your code is <b>${codeNumber(
+                                    code
+                                )}</b>. Sent to test@example.com for Studio &lt;1&gt;.</p>`,
+                            },
+                        },
+                    ]);
+                });
+
+                it('should send the default email when the email server fails', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+                    emailSender.result = {
+                        success: false,
+                        errorCode: 'email_server_error',
+                        errorMessage:
+                            'The email server could not send the email.',
+                    };
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(emailSender.emails).toHaveLength(1);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
+
+                it('should send the default email when the email server throws', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+                    jest.spyOn(emailSender, 'sendEmail').mockRejectedValue(
+                        new Error('connection refused')
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
+
+                it.each([
+                    ['omitted', undefined],
+                    ['true', true],
+                ])(
+                    'should send the default email when requireCustomEmailServer is %s and the studio has no email server',
+                    async (desc, requireCustomEmailServer) => {
+                        store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                            {
+                                allowed: true,
+                                allowCustomEmails: true,
+                                ...(requireCustomEmailServer === undefined
+                                    ? {}
+                                    : { requireCustomEmailServer }),
+                            };
+
+                        const response = await controller.requestLogin({
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            ipAddress: '127.0.0.1',
+                            comId: 'comId1',
+                        });
+
+                        expect(response.success).toBe(true);
+                        expect(emailSender.emails).toEqual([]);
+                        expect(messenger.messages).toEqual([
+                            {
+                                address: 'test@example.com',
+                                addressType: 'email',
+                                code: codeNumber(code),
+                            },
+                        ]);
+                    }
+                );
+
+                it('should use the email server when requireCustomEmailServer is omitted and the studio has one', async () => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        {
+                            allowed: true,
+                            allowCustomEmails: true,
+                        };
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([]);
+                    expect(emailSender.emails).toHaveLength(1);
+                });
+
+                it('should not use the email server when custom emails are not allowed', async () => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        {
+                            allowed: true,
+                        };
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(emailSender.emails).toEqual([]);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
             });
         });
 
