@@ -621,7 +621,7 @@ export class AuthController {
 
     /**
      * Gets the custom login email that should be sent for the given studio.
-     * Returns null if the studio has no custom login email, if the studio is no longer allowed to use comId features,
+     * Returns null if the studio has no custom login email, if the studio's subscription doesn't allow custom emails,
      * or if an error occurs, so that the default email is sent instead.
      * @param studioId The ID of the studio that the user is logging into.
      * @param address The email address that the code is being sent to.
@@ -647,9 +647,9 @@ export class AuthController {
                 studio.subscriptionPeriodStartMs,
                 studio.subscriptionPeriodEndMs
             );
-            if (!features.allowed) {
+            if (!features.allowed || features.allowCustomEmails !== true) {
                 console.log(
-                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because comId features are not allowed.`
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because custom emails are not allowed.`
                 );
                 return null;
             }

@@ -126,7 +126,7 @@
                     <md-table-cell>comID.allowedStudioCreators</md-table-cell>
                     <md-table-cell>{{ originalAllowedStudioCreators }}</md-table-cell>
                 </md-table-row>
-                <md-table-row v-if="allowComId" @click="updateLoginEmail()">
+                <md-table-row v-if="allowCustomEmails" @click="updateLoginEmail()">
                     <md-tooltip
                         >The email that users get when they request a login code for this comID.
                         Click to change.</md-tooltip

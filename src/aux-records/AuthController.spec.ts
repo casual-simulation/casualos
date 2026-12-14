@@ -1574,6 +1574,7 @@ describe('AuthController', () => {
             beforeEach(async () => {
                 store.subscriptionConfiguration.defaultFeatures.studio.comId = {
                     allowed: true,
+                    allowCustomEmails: true,
                 };
 
                 await store.addStudio({
@@ -1702,27 +1703,36 @@ describe('AuthController', () => {
                 ]);
             });
 
-            it('should send the default email when the studio is no longer allowed to use comId features', async () => {
-                store.subscriptionConfiguration.defaultFeatures.studio.comId = {
-                    allowed: false,
-                };
+            it.each([
+                ['comId features are not allowed', { allowed: false }],
+                ['allowCustomEmails is omitted', { allowed: true }],
+                [
+                    'allowCustomEmails is false',
+                    { allowed: true, allowCustomEmails: false },
+                ],
+            ])(
+                'should send the default email when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        comIdFeatures;
 
-                const response = await controller.requestLogin({
-                    address: 'test@example.com',
-                    addressType: 'email',
-                    ipAddress: '127.0.0.1',
-                    comId: 'comId1',
-                });
-
-                expect(response.success).toBe(true);
-                expect(messenger.messages).toEqual([
-                    {
+                    const response = await controller.requestLogin({
                         address: 'test@example.com',
                         addressType: 'email',
-                        code: codeNumber(code),
-                    },
-                ]);
-            });
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                }
+            );
 
             it('should only send the text body when the template has no HTML body', async () => {
                 const studio = await store.getStudioById('studio1');

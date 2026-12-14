@@ -2562,7 +2562,10 @@ describe('RecordsController', () => {
                             sub
                                 .withTier('tier1')
                                 .withAllDefaultFeatures()
-                                .withComId()
+                                .withComId({
+                                    allowed: true,
+                                    allowCustomEmails: true,
+                                })
                         )
                 );
             });
@@ -2687,33 +2690,87 @@ describe('RecordsController', () => {
                 });
             });
 
-            it('should return not_authorized if the studio is not allowed to use comId features', async () => {
+            it.each([
+                ['comId features are not allowed', null],
+                ['allowCustomEmails is omitted', { allowed: true }],
+                [
+                    'allowCustomEmails is false',
+                    { allowed: true, allowCustomEmails: false },
+                ],
+            ])(
+                'should return not_authorized when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) => {
+                                const s = sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures();
+                                return comIdFeatures
+                                    ? s.withComId(comIdFeatures)
+                                    : s;
+                            })
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail,
+                            },
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    });
+
+                    const studio = await store.getStudioById('studioId');
+                    expect(studio.comIdConfig).toBeUndefined();
+                }
+            );
+
+            it('should allow clearing the login email when custom emails are not allowed', async () => {
                 store.subscriptionConfiguration = buildSubscriptionConfig(
                     (config) =>
                         config.addSubscription('sub1', (sub) =>
                             sub.withTier('tier1').withAllDefaultFeatures()
                         )
                 );
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
 
                 const result = await manager.updateStudio({
                     userId: 'userId',
                     studio: {
                         id: 'studioId',
                         comIdConfig: {
-                            loginEmail,
+                            loginEmail: null,
                         },
                     },
                 });
 
                 expect(result).toEqual({
-                    success: false,
-                    errorCode: 'not_authorized',
-                    errorMessage:
-                        'comId features are not allowed for this studio. Make sure you have an active subscription that provides comId features.',
+                    success: true,
                 });
 
                 const studio = await store.getStudioById('studioId');
-                expect(studio.comIdConfig).toBeUndefined();
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
             });
 
             it('should return not_authorized if the user is not an admin of the studio', async () => {

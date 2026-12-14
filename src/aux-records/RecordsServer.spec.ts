@@ -28330,7 +28330,10 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                 store.subscriptionConfiguration = createTestSubConfiguration(
                     (config) =>
                         config.withStudioDefaultFeatures((f) =>
-                            f.withAllDefaultFeatures().withComId()
+                            f.withAllDefaultFeatures().withComId({
+                                allowed: true,
+                                allowCustomEmails: true,
+                            })
                         )
                 );
             });

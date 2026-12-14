@@ -717,6 +717,12 @@ export const getSubscriptionFeaturesSchema = memoize(() =>
                     .describe(
                         'Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.'
                     ),
+                allowCustomEmails: z
+                    .boolean()
+                    .optional()
+                    .describe(
+                        'Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.'
+                    ),
             })
             .optional()
             .prefault({
@@ -1746,6 +1752,12 @@ export interface StudioComIdFeaturesConfiguration {
      * If false or omitted, then the user will be able to request changes to their comId, but they will not automatically apply.
      */
     autoApprove?: boolean;
+
+    /**
+     * Whether the studio can customize the emails that are sent for its comId (e.g. login code emails).
+     * Defaults to false.
+     */
+    allowCustomEmails?: boolean;
 
     /**
      * The maximum number of studios that are allowed to be created in this comId.

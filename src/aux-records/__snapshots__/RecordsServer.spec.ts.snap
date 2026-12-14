@@ -9049,6 +9049,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -9842,6 +9847,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -10793,6 +10803,11 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
                                   "type": "boolean",
@@ -22281,6 +22296,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -23074,6 +23094,11 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
                                 "type": "boolean",
@@ -24025,6 +24050,11 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
                                   "type": "boolean",

@@ -145,7 +145,8 @@
     -   Studio admins can set the subject, plain-text body and an optional HTML body of the email that users get when they request a login code for the studio's comID (by comID, custom domain or login studio ID).
     -   Templates support the `{{code}}`, `{{address}}`, `{{comId}}`, `{{studioName}}` and `{{expiresInMinutes}}` placeholders. The text and HTML bodies must include `{{code}}`, unknown placeholders are rejected, and placeholder values are HTML-escaped in the HTML body.
     -   Added an editor with a placeholder list and a preview to the comID settings on the studio page.
-    -   Stored as `comIdConfig.loginEmail` and set with the `updateStudio` procedure (`PUT /api/v2/studios`). Setting it requires comId features. If the studio loses comId features, the default email is sent again.
+    -   Stored as `comIdConfig.loginEmail` and set with the `updateStudio` procedure (`PUT /api/v2/studios`).
+    -   Custom emails are controlled per subscription by the new `allowCustomEmails` option in the studio `comId` features. It defaults to `false`. Setting a login email requires comId features with `allowCustomEmails: true`, and if a studio's subscription stops allowing it, the default email is sent again. Clearing a login email is always allowed.
     -   `updateStudio` now merges `comIdConfig` with the existing config instead of replacing it, so updating `allowedStudioCreators` keeps the login email (and vice versa).
     -   `AuthMessenger.sendCode()` takes an optional `options.email` with the rendered email. `SimpleEmailServiceAuthMessenger` sends it instead of its configured content. `TextItAuthMessenger` ignores it and sends its normal message.
 

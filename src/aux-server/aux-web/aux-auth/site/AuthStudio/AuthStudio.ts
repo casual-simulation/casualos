@@ -336,6 +336,13 @@ export default class AuthStudio extends Vue {
         return this.comIdFeatures?.allowed;
     }
 
+    get allowCustomEmails() {
+        return (
+            this.comIdFeatures?.allowed &&
+            this.comIdFeatures?.allowCustomEmails === true
+        );
+    }
+
     get loginEmailPlaceholders(): {
         name: LoginEmailPlaceholder;
         token: string;

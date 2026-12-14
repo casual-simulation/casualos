@@ -1218,12 +1218,15 @@ export class RecordsController {
                         existingStudio.subscriptionPeriodEndMs
                     );
 
-                    if (!features.allowed) {
+                    if (
+                        !features.allowed ||
+                        features.allowCustomEmails !== true
+                    ) {
                         return {
                             success: false,
                             errorCode: 'not_authorized',
                             errorMessage:
-                                'comId features are not allowed for this studio. Make sure you have an active subscription that provides comId features.',
+                                'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
                         };
                     }
                 }
