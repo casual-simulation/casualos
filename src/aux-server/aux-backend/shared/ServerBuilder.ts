@@ -61,6 +61,7 @@ import {
     AuthController,
     ServiceAccountController,
     MemoryServiceAccountNonceStore,
+    OpenIDServerController,
     DataRecordsController,
     EventRecordsController,
     FileRecordsController,
@@ -357,6 +358,7 @@ export class ServerBuilder implements SubscriptionLike {
         null;
     private _serviceAccountNonceStore: ServiceAccountNonceStore | null = null;
     private _serviceAccountController: ServiceAccountController | null = null;
+    private _openIdServerController: OpenIDServerController | null = null;
     private _relyingParties: RelyingParty[];
 
     private _recordsStore: RecordsStore;
@@ -1260,6 +1262,39 @@ export class ServerBuilder implements SubscriptionLike {
             this._serviceAccountNonceStore =
                 new MemoryServiceAccountNonceStore();
         }
+        return this;
+    }
+
+    /**
+     * Enables the OpenID Connect server (identity provider) features.
+     * The server can then sign tokens and publishes the public halves of its signing keys at GET /api/v2/oidc/jwks.
+     * @param options The options to use.
+     */
+    useOpenIDServer(
+        options: Pick<ServerConfig, 'openIdServer'> = this._options
+    ): this {
+        console.log('[ServerBuilder] Using OpenID Connect server.');
+        if (!options.openIdServer) {
+            throw new Error('OpenID Connect server options must be provided.');
+        }
+        const controller = new OpenIDServerController({
+            config: options.openIdServer,
+        });
+        this._openIdServerController = controller;
+        this._initActions.push({
+            priority: 20,
+            action: async () => {
+                try {
+                    // Load the keys during startup so that invalid keys are reported right away.
+                    await controller.init();
+                } catch (err) {
+                    console.error(
+                        '[ServerBuilder] [useOpenIDServer] Unable to load the OpenID Connect server signing keys:',
+                        err
+                    );
+                }
+            },
+        });
         return this;
     }
 
@@ -2705,6 +2740,7 @@ export class ServerBuilder implements SubscriptionLike {
             linkPreviewController: this._linkPreviewController,
             sharedPermissionsController: this._sharedPermissionsController,
             serviceAccountController: this._serviceAccountController,
+            openIdServerController: this._openIdServerController,
         });
 
         const buildReturn: BuildReturn = {

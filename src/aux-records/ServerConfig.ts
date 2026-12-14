@@ -19,6 +19,7 @@ import { moderationSchema } from './ModerationConfiguration';
 import { notificationsSchema } from './SystemNotificationMessenger';
 import { privoSchema } from './PrivoConfiguration';
 import { openIdSchema } from './OpenIDConfiguration';
+import { openIdServerSchema } from './OpenIDServerConfiguration';
 import { getSubscriptionConfigSchema } from './SubscriptionConfiguration';
 import { z } from 'zod';
 import { WEB_CONFIG_SCHEMA } from '@casual-simulation/aux-common';
@@ -1602,6 +1603,12 @@ Because repo/add_updates is a very common permission, we periodically cache perm
             .optional()
             .describe(
                 'Custom OpenID Connect provider configuration options. If omitted, then no custom OpenID providers will be available.'
+            ),
+
+        openIdServer: openIdServerSchema
+            .optional()
+            .describe(
+                'Options for letting this server act as an OpenID Connect server (identity provider) that issues tokens to other applications. This is a work in progress: currently only the signing keys and the JWKS endpoint (GET /api/v2/oidc/jwks) are supported. If omitted, then the OpenID Connect server features will be disabled.'
             ),
 
         webauthn: webauthnSchema

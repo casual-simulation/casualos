@@ -176,6 +176,7 @@ import { fromByteArray } from 'base64-js';
 import { z } from 'zod';
 import type { AIHumeInterfaceGetAccessTokenResult } from './AIHumeInterface';
 import * as jose from 'jose';
+import { OpenIDServerController } from './OpenIDServerController';
 import { LoomController } from './LoomController';
 import type {
     AISloydInterfaceCreateModelRequest,
@@ -3554,6 +3555,107 @@ describe('RecordsServer', () => {
                     metadata: expect.any(Object),
                 },
                 headers: accountCorsHeaders,
+            });
+        });
+    });
+
+    describe('GET /api/v2/oidc/jwks', () => {
+        let privateKeyPem: string;
+
+        beforeAll(async () => {
+            const { privateKey } = await jose.generateKeyPair('ES256', {
+                extractable: true,
+            });
+            privateKeyPem = await jose.exportPKCS8(privateKey);
+        });
+
+        function createOpenIdServer() {
+            return new RecordsServer({
+                allowedAccountOrigins,
+                allowedApiOrigins,
+                authController,
+                livekitController,
+                recordsController,
+                eventsController,
+                dataController,
+                manualDataController,
+                filesController,
+                subscriptionController,
+                policyController,
+                openIdServerController: new OpenIDServerController({
+                    config: {
+                        issuer: 'https://api.example.com/api/v2/oidc',
+                        signingKeys: [
+                            {
+                                keyId: 'key1',
+                                algorithm: 'ES256',
+                                privateKey: privateKeyPem,
+                            },
+                        ],
+                    },
+                }),
+            });
+        }
+
+        it('should return the public signing keys', async () => {
+            server = createOpenIdServer();
+
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/oidc/jwks`, {
+                    origin: 'https://relying-party.example.com',
+                })
+            );
+
+            expect(result).toEqual({
+                statusCode: 200,
+                body: expect.any(String),
+                headers: {
+                    'content-type': 'application/jwk-set+json',
+                    'cache-control': 'public, max-age=300',
+                    'Access-Control-Allow-Origin': '*',
+                    'Access-Control-Allow-Headers':
+                        'Content-Type, Authorization',
+                },
+            });
+
+            const body = JSON.parse(result.body as string);
+            expect(body).toEqual({
+                keys: [
+                    {
+                        kty: 'EC',
+                        crv: 'P-256',
+                        x: expect.any(String),
+                        y: expect.any(String),
+                        kid: 'key1',
+                        alg: 'ES256',
+                        use: 'sig',
+                    },
+                ],
+            });
+            expect(body.keys[0]).not.toHaveProperty('d');
+        });
+
+        it('should work without an origin header', async () => {
+            server = createOpenIdServer();
+
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/oidc/jwks`, {})
+            );
+
+            expect(result.statusCode).toBe(200);
+        });
+
+        it('should return not_supported if the server is not an OpenID Connect server', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/oidc/jwks`, defaultHeaders)
+            );
+
+            expect(result.statusCode).toBe(501);
+            expect(JSON.parse(result.body as string)).toEqual({
+                success: false,
+                errorCode: 'not_supported',
+                errorMessage:
+                    'This server is not configured as an OpenID Connect server.',
             });
         });
     });
