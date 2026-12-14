@@ -68,6 +68,7 @@ import type { PolicyController } from './PolicyController';
 import type { SharedPermissionsController } from './SharedPermissionsController';
 import type { ServiceAccountController } from './ServiceAccountController';
 import { getServiceRequestSignature } from './ServiceAccountUtils';
+import { getServerConfigJsonSchema } from './ServerConfig';
 import type { AIController } from './AIController';
 import type { AIChatMessage } from './AIChatInterface';
 import { AI_CHAT_MESSAGE_SCHEMA } from './AIChatInterface';
@@ -6491,6 +6492,30 @@ export class RecordsServer {
                     const result = await this._records.getWebConfig(null);
                     return genericResult(result);
                 }),
+
+            getServerConfigSchema: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/config/schema')
+                .inputs(z.object({}))
+                .handler(
+                    async () => {
+                        return {
+                            success: true,
+                            schema: getServerConfigJsonSchema(),
+                        } as const;
+                    },
+                    async (result) => {
+                        if (result.success === true) {
+                            return {
+                                body: JSON.stringify(result.schema),
+                                headers: {
+                                    'content-type': 'application/schema+json',
+                                },
+                            };
+                        }
+                        return {};
+                    }
+                ),
 
             getPlayerWebManifest: procedure()
                 .origins(true)
