@@ -40,6 +40,24 @@ import FieldErrors from '../../../shared/vue-components/FieldErrors/FieldErrors'
 import type { BiosOption, FormError } from '@casual-simulation/aux-common';
 import { isEqual } from 'es-toolkit/compat';
 import type { RecordsClientInputs } from '@casual-simulation/aux-records/RecordsClient';
+import type {
+    LoginEmailPlaceholder,
+    LoginEmailTemplate,
+} from '@casual-simulation/aux-records/LoginEmailTemplate';
+// LoginEmailTemplate only depends on zod, so it is safe to bundle for the preview.
+/* eslint-disable casualos/no-non-type-imports */
+import {
+    LOGIN_EMAIL_PLACEHOLDERS,
+    LOGIN_EMAIL_PLACEHOLDER_DESCRIPTIONS,
+    renderLoginEmail,
+} from '@casual-simulation/aux-records/LoginEmailTemplate';
+/* eslint-enable casualos/no-non-type-imports */
+
+const DEFAULT_LOGIN_EMAIL_TEMPLATE: LoginEmailTemplate = {
+    subject: 'Your {{studioName}} login code',
+    text: 'Your login code for {{studioName}} is: {{code}}\n\nThis code expires in {{expiresInMinutes}} minutes. If you did not request this code, you can ignore this email.',
+    html: '<p>Your login code for {{studioName}} is:</p>\n<p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">{{code}}</p>\n<p>This code expires in {{expiresInMinutes}} minutes. If you did not request this code, you can ignore this email.</p>',
+};
 
 // TODO: Support uploading logos
 // import vueBotPond from 'vue-filepond';
@@ -153,6 +171,17 @@ export default class AuthStudio extends Vue {
     showUpdateComIdConfig: boolean = false;
     showUpdateStudioInfo: boolean = false;
     showRequestComId: boolean = false;
+
+    /**
+     * The custom login email that is currently saved for the studio.
+     */
+    loginEmail: LoginEmailTemplate = null;
+    showUpdateLoginEmail: boolean = false;
+    isSavingLoginEmail: boolean = false;
+    loginEmailSubject: string = '';
+    loginEmailText: string = '';
+    loginEmailHtml: string = '';
+    loginEmailPreviewMode: 'html' | 'text' = 'html';
     comIdRequestPending: boolean = false;
     showUpdateLoomConfig: boolean = false;
     showUpdateHumeConfig: boolean = false;
@@ -305,6 +334,55 @@ export default class AuthStudio extends Vue {
 
     get allowComId() {
         return this.comIdFeatures?.allowed;
+    }
+
+    get loginEmailPlaceholders(): {
+        name: LoginEmailPlaceholder;
+        token: string;
+        description: string;
+    }[] {
+        return LOGIN_EMAIL_PLACEHOLDERS.map((name) => ({
+            name,
+            token: `{{${name}}}`,
+            description: LOGIN_EMAIL_PLACEHOLDER_DESCRIPTIONS[name],
+        }));
+    }
+
+    get loginEmailPreview() {
+        return renderLoginEmail(
+            {
+                subject: this.loginEmailSubject ?? '',
+                text: this.loginEmailText ?? '',
+                html: this.loginEmailHtml || null,
+            },
+            {
+                code: '123456',
+                address: 'user@example.com',
+                comId: this.comId ?? '',
+                studioName: this.originalDisplayName ?? '',
+                expiresInMinutes: '5',
+            }
+        );
+    }
+
+    get loginEmailSubjectFieldClass() {
+        return this.errors.some(
+            (e) => e.for === 'comIdConfig.loginEmail.subject'
+        )
+            ? 'md-invalid'
+            : '';
+    }
+
+    get loginEmailTextFieldClass() {
+        return this.errors.some((e) => e.for === 'comIdConfig.loginEmail.text')
+            ? 'md-invalid'
+            : '';
+    }
+
+    get loginEmailHtmlFieldClass() {
+        return this.errors.some((e) => e.for === 'comIdConfig.loginEmail.html')
+            ? 'md-invalid'
+            : '';
     }
 
     get allowLoom() {
@@ -849,6 +927,7 @@ export default class AuthStudio extends Vue {
                     this.allowedStudioCreators =
                         result.studio.comIdConfig?.allowedStudioCreators ??
                         'anyone';
+                this.loginEmail = result.studio.comIdConfig?.loginEmail ?? null;
                 this.originalAb1BootstrapUrl = this.ab1BootstrapUrl =
                     result.studio.playerConfig?.ab1BootstrapURL ?? null;
                 this.originalArcGisApiKey = this.arcGisApiKey =
@@ -1018,6 +1097,54 @@ export default class AuthStudio extends Vue {
 
     updateComIdConfig() {
         this.showUpdateComIdConfig = true;
+    }
+
+    updateLoginEmail() {
+        const template = this.loginEmail ?? DEFAULT_LOGIN_EMAIL_TEMPLATE;
+        this.loginEmailSubject = template.subject;
+        this.loginEmailText = template.text;
+        this.loginEmailHtml = template.html ?? '';
+        this.loginEmailPreviewMode = template.html ? 'html' : 'text';
+        this.errors = [];
+        this.showUpdateLoginEmail = true;
+    }
+
+    cancelUpdateLoginEmail() {
+        this.showUpdateLoginEmail = false;
+        this.errors = [];
+    }
+
+    async saveLoginEmail() {
+        await this._setLoginEmail({
+            subject: this.loginEmailSubject,
+            text: this.loginEmailText,
+            html: this.loginEmailHtml || null,
+        });
+    }
+
+    async resetLoginEmail() {
+        await this._setLoginEmail(null);
+    }
+
+    private async _setLoginEmail(loginEmail: LoginEmailTemplate | null) {
+        try {
+            this.isSavingLoginEmail = true;
+            this.errors = [];
+            const result = await authManager.client.updateStudio({
+                id: this.studioId,
+                comIdConfig: {
+                    loginEmail,
+                },
+            });
+
+            this.errors = getFormErrors(result);
+            if (result.success) {
+                this.loginEmail = loginEmail;
+                this.showUpdateLoginEmail = false;
+            }
+        } finally {
+            this.isSavingLoginEmail = false;
+        }
     }
 
     updateStudioInfo() {

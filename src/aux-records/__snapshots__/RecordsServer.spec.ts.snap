@@ -12795,11 +12795,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -12811,6 +12812,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                   },
                 ],
                 "type": "union",
+              },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
               },
             },
             "type": "object",
@@ -26005,11 +26027,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -26021,6 +26044,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                   },
                 ],
                 "type": "union",
+              },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
               },
             },
             "type": "object",

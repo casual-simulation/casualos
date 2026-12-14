@@ -1206,6 +1206,39 @@ export class RecordsController {
                 };
             }
 
+            if (updates.comIdConfig) {
+                if (updates.comIdConfig.loginEmail) {
+                    const config =
+                        await this._config.getSubscriptionConfiguration();
+                    const features = getComIdFeatures(
+                        config,
+                        existingStudio.subscriptionStatus,
+                        existingStudio.subscriptionId,
+                        existingStudio.subscriptionPeriodStartMs,
+                        existingStudio.subscriptionPeriodEndMs
+                    );
+
+                    if (!features.allowed) {
+                        return {
+                            success: false,
+                            errorCode: 'not_authorized',
+                            errorMessage:
+                                'comId features are not allowed for this studio. Make sure you have an active subscription that provides comId features.',
+                        };
+                    }
+                }
+
+                // Merge the comId config so that updating one setting doesn't clear the others.
+                final.comIdConfig = {
+                    ...(existingStudio.comIdConfig ?? {}),
+                    ...updates.comIdConfig,
+                    allowedStudioCreators:
+                        updates.comIdConfig.allowedStudioCreators ??
+                        existingStudio.comIdConfig?.allowedStudioCreators ??
+                        'only-members',
+                };
+            }
+
             await this._store.updateStudio(final);
 
             if (loomConfig) {
@@ -3500,9 +3533,10 @@ export interface UpdateStudioRequest {
 
         /**
          * The configuration for the studio's comId.
+         * The given properties are merged with the existing configuration.
          * If omitted, then the comId configuration will not be updated.
          */
-        comIdConfig?: ComIdConfig;
+        comIdConfig?: Partial<ComIdConfig>;
 
         /**
          * The studios loom configuration.

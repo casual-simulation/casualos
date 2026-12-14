@@ -5938,7 +5938,12 @@ export class RecordsServer {
                             .max(32)
                             .nullable()
                             .optional(),
-                        comIdConfig: COM_ID_CONFIG_SCHEMA.optional().nullable(),
+                        comIdConfig: COM_ID_CONFIG_SCHEMA.partial()
+                            .optional()
+                            .nullable()
+                            .describe(
+                                'The comId configuration for the studio. The given properties are merged with the existing configuration.'
+                            ),
                         playerConfig: COM_ID_PLAYER_CONFIG.optional()
                             .nullable()
                             .describe(

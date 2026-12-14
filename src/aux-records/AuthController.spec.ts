@@ -1567,6 +1567,200 @@ describe('AuthController', () => {
             expect(randomBytesMock).toHaveBeenCalledWith(4);
         });
 
+        describe('custom login emails', () => {
+            const salt = new Uint8Array([1, 2, 3]);
+            const code = new Uint8Array([4, 5, 6, 7]);
+
+            beforeEach(async () => {
+                store.subscriptionConfiguration.defaultFeatures.studio.comId = {
+                    allowed: true,
+                };
+
+                await store.addStudio({
+                    id: 'studio1',
+                    displayName: 'Studio <1>',
+                    comId: 'comId1',
+                    comIdConfig: {
+                        allowedStudioCreators: 'only-members',
+                        loginEmail: {
+                            subject: 'Sign in to {{studioName}}',
+                            text: 'Your code for {{comId}} is {{code}}. It expires in {{expiresInMinutes}} minutes. Sent to {{address}}.',
+                            html: '<p>Your code is <b>{{ code }}</b>. Sent to {{address}} for {{studioName}}.</p>',
+                        },
+                    },
+                });
+
+                await store.addStudio({
+                    id: 'studio2',
+                    displayName: 'Studio 2',
+                    comId: 'comId2',
+                });
+
+                await store.saveCustomDomain({
+                    id: 'customdomain1',
+                    domainName: 'studio1.example.com',
+                    studioId: 'studio1',
+                    verificationKey: 'verification',
+                    verified: true,
+                });
+
+                nowMock.mockReturnValue(100);
+                randomBytesMock
+                    .mockReturnValueOnce(salt)
+                    .mockReturnValueOnce(code);
+                uuidMock.mockReturnValueOnce('uuid1');
+            });
+
+            const expectedEmail = () => ({
+                subject: 'Sign in to Studio <1>',
+                text: `Your code for comId1 is ${codeNumber(
+                    code
+                )}. It expires in 5 minutes. Sent to test&<b>@example.com.`,
+                html: `<p>Your code is <b>${codeNumber(
+                    code
+                )}</b>. Sent to test&amp;&lt;b&gt;@example.com for Studio &lt;1&gt;.</p>`,
+            });
+
+            it.each([
+                ['comId', { comId: 'comId1' }],
+                ['customDomain', { customDomain: 'studio1.example.com' }],
+                ['loginStudioId', { loginStudioId: 'studio1' }],
+            ] as const)(
+                'should send the studio login email when logging in by %s',
+                async (desc, extra) => {
+                    const response = await controller.requestLogin({
+                        address: 'test&<b>@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        ...extra,
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test&<b>@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                            options: {
+                                email: expectedEmail(),
+                            },
+                        },
+                    ]);
+                }
+            );
+
+            it('should send the default email when the studio has no custom login email', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId2',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should send the default email when not logging into a studio', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should not use the custom login email for phone numbers', async () => {
+                const response = await controller.requestLogin({
+                    address: '5555555555',
+                    addressType: 'phone',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: '5555555555',
+                        addressType: 'phone',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should send the default email when the studio is no longer allowed to use comId features', async () => {
+                store.subscriptionConfiguration.defaultFeatures.studio.comId = {
+                    allowed: false,
+                };
+
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should only send the text body when the template has no HTML body', async () => {
+                const studio = await store.getStudioById('studio1');
+                await store.updateStudio({
+                    ...studio,
+                    comIdConfig: {
+                        allowedStudioCreators: 'only-members',
+                        loginEmail: {
+                            subject: 'Sign in',
+                            text: 'Code: {{code}}',
+                        },
+                    },
+                });
+
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                        options: {
+                            email: {
+                                subject: 'Sign in',
+                                text: `Code: ${codeNumber(code)}`,
+                            },
+                        },
+                    },
+                ]);
+            });
+        });
+
         describe('custom domains', () => {
             beforeEach(async () => {
                 await store.addStudio({

@@ -28325,6 +28325,93 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
             });
         });
 
+        describe('loginEmail', () => {
+            beforeEach(() => {
+                store.subscriptionConfiguration = createTestSubConfiguration(
+                    (config) =>
+                        config.withStudioDefaultFeatures((f) =>
+                            f.withAllDefaultFeatures().withComId()
+                        )
+                );
+            });
+
+            it('should save the login email without changing the other comId settings', async () => {
+                const loginEmail = {
+                    subject: 'Sign in to {{studioName}}',
+                    text: 'Your code is {{code}}',
+                    html: '<p>Your code is {{code}}</p>',
+                };
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail,
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: {
+                        success: true,
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail,
+                });
+            });
+
+            it('should reject login emails that do not include the code', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail: {
+                                    subject: 'Sign in',
+                                    text: 'Hello {{address}}',
+                                },
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 400,
+                    body: {
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The request was invalid. One or more fields were invalid.',
+                        issues: [
+                            {
+                                code: 'custom',
+                                message:
+                                    'The template must include the {{code}} placeholder.',
+                                path: ['comIdConfig', 'loginEmail', 'text'],
+                            },
+                        ],
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                });
+            });
+        });
+
         it('should update the loom config', async () => {
             const result = await server.handleHttpRequest(
                 httpPut(

@@ -126,6 +126,16 @@
                     <md-table-cell>comID.allowedStudioCreators</md-table-cell>
                     <md-table-cell>{{ originalAllowedStudioCreators }}</md-table-cell>
                 </md-table-row>
+                <md-table-row v-if="allowComId" @click="updateLoginEmail()">
+                    <md-tooltip
+                        >The email that users get when they request a login code for this comID.
+                        Click to change.</md-tooltip
+                    >
+                    <md-table-cell>comID.loginEmail</md-table-cell>
+                    <md-table-cell>{{
+                        loginEmail ? loginEmail.subject : '(default)'
+                    }}</md-table-cell>
+                </md-table-row>
                 <md-table-row v-if="allowComId" @click="updatePlayerConfig()">
                     <md-tooltip
                         >The URL of the bootstrapper that should be used for insts that are created
@@ -501,6 +511,109 @@
                         :md-diameter="20"
                         :md-stroke="2"
                         v-if="isSavingStudio"
+                    >
+                    </md-progress-spinner>
+                    <span v-else>Save</span>
+                </md-button>
+            </md-dialog-actions>
+        </md-dialog>
+
+        <md-dialog
+            :md-active.sync="showUpdateLoginEmail"
+            @md-closed="cancelUpdateLoginEmail()"
+            class="login-email-dialog"
+        >
+            <md-dialog-title> Login Email </md-dialog-title>
+            <md-dialog-content>
+                <p>
+                    Customize the email that users get when they request a login code for this
+                    comID. The text and HTML bodies must include <code v-pre>{{ code }}</code
+                    >.
+                </p>
+                <md-field :class="loginEmailSubjectFieldClass">
+                    <label for="loginEmailSubject">Subject</label>
+                    <md-input
+                        id="loginEmailSubject"
+                        v-model="loginEmailSubject"
+                        type="text"
+                        maxlength="200"
+                    ></md-input>
+                    <field-errors field="comIdConfig.loginEmail.subject" :errors="errors" />
+                </md-field>
+                <md-field :class="loginEmailTextFieldClass">
+                    <label for="loginEmailText">Plain Text Body</label>
+                    <md-textarea
+                        id="loginEmailText"
+                        v-model="loginEmailText"
+                        md-autogrow
+                    ></md-textarea>
+                    <field-errors field="comIdConfig.loginEmail.text" :errors="errors" />
+                </md-field>
+                <md-field :class="loginEmailHtmlFieldClass">
+                    <label for="loginEmailHtml">HTML Body (optional)</label>
+                    <md-textarea
+                        id="loginEmailHtml"
+                        v-model="loginEmailHtml"
+                        class="login-email-html"
+                        md-autogrow
+                    ></md-textarea>
+                    <field-errors field="comIdConfig.loginEmail.html" :errors="errors" />
+                </md-field>
+
+                <h4>Placeholders</h4>
+                <md-table class="login-email-placeholders">
+                    <md-table-row
+                        v-for="placeholder of loginEmailPlaceholders"
+                        :key="placeholder.name"
+                    >
+                        <md-table-cell
+                            ><code>{{ placeholder.token }}</code></md-table-cell
+                        >
+                        <md-table-cell>{{ placeholder.description }}</md-table-cell>
+                    </md-table-row>
+                </md-table>
+
+                <h4>Preview</h4>
+                <div class="login-email-preview-mode">
+                    <md-radio
+                        v-model="loginEmailPreviewMode"
+                        value="html"
+                        :disabled="!loginEmailHtml"
+                        >HTML</md-radio
+                    >
+                    <md-radio v-model="loginEmailPreviewMode" value="text">Plain Text</md-radio>
+                </div>
+                <div class="login-email-preview">
+                    <div class="login-email-preview-subject">
+                        <strong>Subject:</strong> {{ loginEmailPreview.subject }}
+                    </div>
+                    <iframe
+                        v-if="loginEmailPreviewMode === 'html' && loginEmailPreview.html"
+                        class="login-email-preview-html"
+                        sandbox=""
+                        referrerpolicy="no-referrer"
+                        title="HTML email preview"
+                        :srcdoc="loginEmailPreview.html"
+                    ></iframe>
+                    <pre v-else class="login-email-preview-text">{{ loginEmailPreview.text }}</pre>
+                </div>
+                <field-errors :field="null" :errors="errors" />
+            </md-dialog-content>
+            <md-dialog-actions>
+                <md-button
+                    v-if="loginEmail"
+                    class="md-accent"
+                    @click="resetLoginEmail()"
+                    :disabled="isSavingLoginEmail"
+                    >Use Default Email</md-button
+                >
+                <md-button @click="cancelUpdateLoginEmail()">Cancel</md-button>
+                <md-button class="md-primary" @click="saveLoginEmail()">
+                    <md-progress-spinner
+                        md-mode="indeterminate"
+                        :md-diameter="20"
+                        :md-stroke="2"
+                        v-if="isSavingLoginEmail"
                     >
                     </md-progress-spinner>
                     <span v-else>Save</span>

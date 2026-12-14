@@ -16,7 +16,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import type { AddressType } from './AuthStore';
-import type { AuthMessenger, SendCodeResult } from './AuthMessenger';
+import type {
+    AuthMessenger,
+    SendCodeOptions,
+    SendCodeResult,
+} from './AuthMessenger';
 
 /**
  * Defines a class that defines a auth messenger which sends login request codes via console.log().
@@ -29,11 +33,17 @@ export class ConsoleAuthMessenger implements AuthMessenger {
     async sendCode(
         address: string,
         addressType: AddressType,
-        code: string
+        code: string,
+        options?: SendCodeOptions
     ): Promise<SendCodeResult> {
         console.log(
             `[ConsoleAuthMessenger] Code is (${addressType} -> ${address}): ${code}`
         );
+        if (options?.email) {
+            console.log(
+                `[ConsoleAuthMessenger] Custom email subject: ${options.email.subject}\n${options.email.text}`
+            );
+        }
         return {
             success: true,
         };

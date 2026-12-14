@@ -2548,6 +2548,208 @@ describe('RecordsController', () => {
             });
         });
 
+        describe('loginEmail', () => {
+            const loginEmail = {
+                subject: 'Sign in to {{studioName}}',
+                text: 'Your code is {{code}}',
+                html: '<p>Your code is {{code}}</p>',
+            };
+
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withComId()
+                        )
+                );
+            });
+
+            it('should be able to set the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail,
+                });
+            });
+
+            it('should default allowedStudioCreators to only-members when the studio has no comId config', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should keep the login email when updating other comId settings', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            allowedStudioCreators: 'only-members',
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should be able to clear the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail: null,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
+            });
+
+            it('should return not_authorized if the studio is not allowed to use comId features', async () => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub.withTier('tier1').withAllDefaultFeatures()
+                        )
+                );
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'comId features are not allowed for this studio. Make sure you have an active subscription that provides comId features.',
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toBeUndefined();
+            });
+
+            it('should return not_authorized if the user is not an admin of the studio', async () => {
+                await store.saveNewUser({
+                    id: 'otherUserId',
+                    email: 'other@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'otherUserId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'otherUserId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to update this studio.',
+                });
+            });
+        });
+
         it('should be able to update the loom config', async () => {
             await store.updateStudio({
                 id: 'studioId',

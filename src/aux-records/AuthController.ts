@@ -46,12 +46,14 @@ import {
     verifyPasswordAgainstHashes,
 } from './InstrumentedHashHelpers';
 import { fromByteArray } from 'base64-js';
-import type { AuthMessenger } from './AuthMessenger';
+import type { AuthMessenger, AuthMessengerEmailContent } from './AuthMessenger';
+import { renderLoginEmail } from './LoginEmailTemplate';
 import type { RegexRule } from './Utils';
 import { cleanupObject, isActiveSubscription, isStringValid } from './Utils';
 import { randomCode } from './CryptoUtils';
 import type { ContractFeaturesConfiguration } from './SubscriptionConfiguration';
 import {
+    getComIdFeatures,
     getContractFeatures,
     getSubscription,
     type SubscriptionConfiguration,
@@ -617,6 +619,59 @@ export class AuthController {
         return hashHighEntropyPasswordWithSalt(sessionSecret, sessionId);
     }
 
+    /**
+     * Gets the custom login email that should be sent for the given studio.
+     * Returns null if the studio has no custom login email, if the studio is no longer allowed to use comId features,
+     * or if an error occurs, so that the default email is sent instead.
+     * @param studioId The ID of the studio that the user is logging into.
+     * @param address The email address that the code is being sent to.
+     * @param code The login code.
+     */
+    private async _getCustomLoginEmail(
+        studioId: string,
+        address: string,
+        code: string
+    ): Promise<AuthMessengerEmailContent | null> {
+        try {
+            const studio = await this._records.getStudioById(studioId);
+            const template = studio?.comIdConfig?.loginEmail;
+            if (!template) {
+                return null;
+            }
+
+            const config = await this._config.getSubscriptionConfiguration();
+            const features = getComIdFeatures(
+                config,
+                studio.subscriptionStatus,
+                studio.subscriptionId,
+                studio.subscriptionPeriodStartMs,
+                studio.subscriptionPeriodEndMs
+            );
+            if (!features.allowed) {
+                console.log(
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because comId features are not allowed.`
+                );
+                return null;
+            }
+
+            return renderLoginEmail(template, {
+                code,
+                address,
+                comId: studio.comId ?? '',
+                studioName: studio.displayName ?? '',
+                expiresInMinutes: String(
+                    Math.round(LOGIN_REQUEST_LIFETIME_MS / 60_000)
+                ),
+            });
+        } catch (err) {
+            console.error(
+                `[AuthController] [requestLogin] Failed to get the custom login email for studio (${studioId}). Sending the default email instead.`,
+                err
+            );
+            return null;
+        }
+    }
+
     @traced(TRACE_NAME)
     async requestLogin(request: LoginRequest): Promise<LoginRequestResult> {
         if (typeof request.address !== 'string' || request.address === '') {
@@ -835,10 +890,19 @@ export class AuthController {
                 completedTimeMs: null,
                 ipAddress: request.ipAddress,
             };
+            const customEmail =
+                request.addressType === 'email' && loginStudioId
+                    ? await this._getCustomLoginEmail(
+                          loginStudioId,
+                          request.address,
+                          code
+                      )
+                    : null;
             const result = await this._messenger.sendCode(
                 loginRequest.address,
                 loginRequest.addressType,
-                code
+                code,
+                customEmail ? { email: customEmail } : undefined
             );
 
             if (result.success === true) {
