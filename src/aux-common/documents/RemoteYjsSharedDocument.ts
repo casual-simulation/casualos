@@ -259,6 +259,7 @@ export class RemoteYjsSharedDocument
                     branch: this._branch,
                     temporary: this._temporary,
                     markers: this._markers,
+                    protocol: 'updates',
                 })
                 .subscribe({
                     next: (event) => {
