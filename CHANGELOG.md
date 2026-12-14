@@ -148,6 +148,7 @@
 
 ### :bug: Bug Fixes
 
+-   Fixed an issue where an error while handling a websocket connect, message, or disconnect (for example a database connection pool timeout) would crash the server with an unhandled promise rejection. These errors are now caught and logged.
 -   Fixed the `20261209120000_add_service_accounts` and `20261209120000_custom_domain_app_config` migrations failing on CockroachDB with `P3018` / error code `57000` because the `User`, `AuthSession`, and `CustomDomain` tables were schema locked. The migrations now unlock the tables before changing them and lock them again afterwards.
 -   Custom domain verification now proves which studio owns the domain ([#901](https://github.com/casual-simulation/casualos/issues/901)).
     -   A domain is only verified when a TXT record with the studio's verification value exists. A CNAME record that points to the server is no longer enough, because it is the same for every studio.
