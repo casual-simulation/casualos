@@ -146,9 +146,16 @@
     -   The notification includes the domain name, the domain ID (as `resourceId`), the studio ID, and the studio's comID.
     -   `verified` is only sent when a domain changes from unverified to verified, and `unverified` is sent when the periodic re-verification job marks a domain as unverified.
     -   A failure to send a notification is logged and does not fail the domain operation.
+-   Added the `GET /api/v2/config/schema` endpoint, which returns the [JSON Schema](https://json-schema.org/) for the server config.
+    -   The endpoint is public and does not require a session key.
+    -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
+    -   Added `getServerConfigJsonSchema()` to `@casual-simulation/aux-records`.
 
 ### :bug: Bug Fixes
 
+-   Fixed websocket connections ignoring the `server.proxy.trust` setting. The client IP address of a websocket connection (used for rate limiting and logging) was always the address of the closest proxy, so all clients behind a load balancer or ingress shared one rate limit. Websocket connections now get their client IP address the same way HTTP requests do, by following the `X-Forwarded-For` header through trusted proxies.
+-   Fixed an issue where an error while handling a websocket connect, message, or disconnect (for example a database connection pool timeout) would crash the server with an unhandled promise rejection. These errors are now caught and logged.
+-   Fixed the `20261209120000_add_service_accounts` and `20261209120000_custom_domain_app_config` migrations failing on CockroachDB with `P3018` / error code `57000` because the `User`, `AuthSession`, and `CustomDomain` tables were schema locked. The migrations now unlock the tables before changing them and lock them again afterwards.
 -   Custom domain verification now proves which studio owns the domain ([#901](https://github.com/casual-simulation/casualos/issues/901)).
     -   A domain is only verified when a TXT record with the studio's verification value exists. A CNAME record that points to the server is no longer enough, because it is the same for every studio.
     -   The TXT record now goes on its own name, `_casualos-verification.<domain>`, so that it doesn't conflict with the CNAME record on the domain ([#837](https://github.com/casual-simulation/casualos/issues/837)). TXT records placed on the domain itself are still accepted.

@@ -50,6 +50,7 @@ import type { ViewParams } from '@casual-simulation/aux-records/ViewTemplateRend
 import { renderToStringAsync } from 'preact-render-to-string';
 import type { ServerBuilder } from 'aux-backend/shared/ServerBuilder';
 import { conditional } from './middleware';
+import { getClientIpAddress } from './ClientIpAddress';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -290,41 +291,70 @@ export class Server {
         ) {
             this._wsServer.on('connection', (socket, req) => {
                 const id = websocketMessenger.registerConnection(socket);
-                const ip = req.socket.remoteAddress;
+                // Use the same "trust proxy" rules as the express app, so that requests that
+                // come through a trusted proxy (like the ingress) get the real client IP address.
+                const ip = getClientIpAddress(
+                    req,
+                    this._backendApp.get('trust proxy fn')
+                );
                 const origin = req.headers.origin;
                 console.log('[Server] Got connection:', id, ip);
 
+                // Errors from these handlers must be caught here.
+                // Otherwise they become unhandled promise rejections, which crash the whole process.
                 socket.on('close', async () => {
                     console.log('[Server] Connection closed:', id, ip);
-                    await server.handleWebsocketRequest({
-                        type: 'disconnect',
+                    try {
+                        await server.handleWebsocketRequest({
+                            type: 'disconnect',
+                            connectionId: id,
+                            ipAddress: ip,
+                            body: null,
+                            origin: origin,
+                        });
+                    } catch (err) {
+                        console.error(
+                            `[Server] [connectionId: ${id}] An error occurred while handling a websocket disconnect:`,
+                            err
+                        );
+                    } finally {
+                        websocketMessenger.removeConnection(id);
+                    }
+                });
+
+                socket.on('message', async (message, isBinary) => {
+                    try {
+                        await server.handleWebsocketRequest({
+                            type: 'message',
+                            connectionId: id,
+                            ipAddress: ip,
+                            body: isBinary
+                                ? new Uint8Array(message as any)
+                                : message.toString('utf-8'),
+                            origin: origin,
+                        });
+                    } catch (err) {
+                        console.error(
+                            `[Server] [connectionId: ${id}] An error occurred while handling a websocket message:`,
+                            err
+                        );
+                    }
+                });
+
+                server
+                    .handleWebsocketRequest({
+                        type: 'connect',
                         connectionId: id,
                         ipAddress: ip,
                         body: null,
                         origin: origin,
+                    })
+                    .catch((err) => {
+                        console.error(
+                            `[Server] [connectionId: ${id}] An error occurred while handling a websocket connect:`,
+                            err
+                        );
                     });
-                    websocketMessenger.removeConnection(id);
-                });
-
-                socket.on('message', async (message, isBinary) => {
-                    await server.handleWebsocketRequest({
-                        type: 'message',
-                        connectionId: id,
-                        ipAddress: ip,
-                        body: isBinary
-                            ? new Uint8Array(message as any)
-                            : message.toString('utf-8'),
-                        origin: origin,
-                    });
-                });
-
-                server.handleWebsocketRequest({
-                    type: 'connect',
-                    connectionId: id,
-                    ipAddress: ip,
-                    body: null,
-                    origin: origin,
-                });
             });
         } else {
             console.log('[Server] Websockets integration disabled.');
