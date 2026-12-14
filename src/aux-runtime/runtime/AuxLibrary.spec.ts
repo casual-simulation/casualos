@@ -9103,6 +9103,45 @@ describe('AuxLibrary', () => {
                 expect(action[ORIGINAL_OBJECT]).toEqual(expected);
                 expect(context.actions).toEqual([expected]);
             });
+
+            it('should support targetUserIds', async () => {
+                const action: any = library.api.os.sendNotification(
+                    'recordName',
+                    'notification',
+                    {
+                        title: 'title',
+                        body: 'test',
+                    },
+                    {
+                        targetUserIds: ['user1', 'user2'],
+                    }
+                );
+                const expected = sendNotification(
+                    'recordName',
+                    'notification',
+                    {
+                        title: 'title',
+                        body: 'test',
+                    },
+                    {
+                        targetUserIds: ['user1', 'user2'],
+                    },
+                    context.tasks.size
+                );
+                expect(expected).toEqual(
+                    expect.objectContaining({
+                        procedure: {
+                            sendNotification: {
+                                input: expect.objectContaining({
+                                    targetUserIds: ['user1', 'user2'],
+                                }),
+                            },
+                        },
+                    })
+                );
+                expect(action[ORIGINAL_OBJECT]).toEqual(expected);
+                expect(context.actions).toEqual([expected]);
+            });
         });
 
         describe('os.listNotificationSubscriptions()', () => {
