@@ -619,17 +619,94 @@ describe('InstRecordsClient', () => {
                     recordName: 'myRecord',
                     inst: 'abc',
                     branch: 'different',
-                    updates: ['111', '222'],
-                    updateId: 1,
+                    updates: ['111', '222', '333', '444'],
+                    updateId: 3,
                 },
+            ]);
+        });
+
+        it('should batch all unacknowledged updates into a single message after reconnecting', async () => {
+            const updatesReceived = new Subject<UpdatesReceivedMessage>();
+            connection.events.set('repo/updates_received', updatesReceived);
+
+            const watchBranchResult = new Subject<WatchBranchResultMessage>();
+            connection.events.set(
+                'repo/watch_branch_result',
+                watchBranchResult
+            );
+
+            const syncEvents: SyncUpdatesEvent[] = [];
+            client.onSyncUpdatesEvent.subscribe((e) => syncEvents.push(e));
+
+            connection.connect();
+            client.watchBranchUpdates('abc').subscribe();
+
+            watchBranchResult.next({
+                type: 'repo/watch_branch_result',
+                success: true,
+                recordName: null,
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+            });
+
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['111']);
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['222']);
+
+            connection.disconnect();
+            await waitAsync();
+
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['333']);
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['444']);
+
+            connection.connect();
+            await waitAsync();
+
+            const sentCount = connection.sentMessages.length;
+
+            watchBranchResult.next({
+                type: 'repo/watch_branch_result',
+                recordName: null,
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+                success: true,
+            });
+
+            await waitAsync();
+            expect(connection.sentMessages.slice(sentCount)).toEqual([
                 {
                     type: 'repo/add_updates',
-                    recordName: 'myRecord',
+                    recordName: null,
                     inst: 'abc',
-                    branch: 'different',
-                    updates: ['333', '444'],
-                    updateId: 2,
+                    branch: DEFAULT_BRANCH_NAME,
+                    updateId: 5,
+                    updates: ['111', '222', '333', '444'],
                 },
+            ]);
+
+            // Late acknowledgements for the old messages should not mark the batch as received
+            updatesReceived.next({
+                type: 'repo/updates_received',
+                recordName: null,
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+                updateId: 1,
+            });
+
+            await waitAsync();
+            expect(syncEvents.map((e) => e.type)).toEqual(['syncing']);
+
+            updatesReceived.next({
+                type: 'repo/updates_received',
+                recordName: null,
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+                updateId: 5,
+            });
+
+            await waitAsync();
+            expect(syncEvents.map((e) => e.type)).toEqual([
+                'syncing',
+                'synced',
             ]);
         });
 
@@ -2099,6 +2176,46 @@ describe('InstRecordsClient', () => {
 
             jest.advanceTimersByTime(100000);
             expect(connection.sentMessages.slice(8)).toEqual([]);
+        });
+
+        it('should batch unacknowledged updates into a single message when resending', async () => {
+            client.resendUpdatesAfterMs = 5000;
+            client.resendUpdatesIntervalMs = 5000;
+
+            const updatesReceived = new Subject<UpdatesReceivedMessage>();
+            connection.events.set('repo/updates_received', updatesReceived);
+            connection.connect();
+            client.watchBranchUpdates('abc').subscribe();
+
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['111']);
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['222']);
+            client.addUpdates(null, 'abc', DEFAULT_BRANCH_NAME, ['333']);
+
+            jest.advanceTimersByTime(1000);
+            expect(connection.sentMessages.length).toEqual(4);
+
+            jest.advanceTimersByTime(4000);
+            expect(connection.sentMessages.slice(4)).toEqual([
+                {
+                    type: 'repo/add_updates',
+                    recordName: null,
+                    inst: 'abc',
+                    branch: DEFAULT_BRANCH_NAME,
+                    updateId: 4,
+                    updates: ['111', '222', '333'],
+                },
+            ]);
+
+            updatesReceived.next({
+                type: 'repo/updates_received',
+                recordName: null,
+                inst: 'abc',
+                branch: DEFAULT_BRANCH_NAME,
+                updateId: 4,
+            });
+
+            jest.advanceTimersByTime(100000);
+            expect(connection.sentMessages.slice(5)).toEqual([]);
         });
     });
 

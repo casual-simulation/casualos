@@ -116,31 +116,79 @@ export class InstRecordsClient {
     }
 
     private _resendUpdates() {
+        const now = Date.now();
         for (let [branchKey, updates] of this._sentUpdates) {
-            for (let [updateId, sentUpdate] of updates) {
+            let shouldResend = false;
+            for (let sentUpdate of updates.values()) {
                 const lastTryTime = sentUpdate.lastTryTimeMs;
                 const retryAfter =
                     this._resendUpdatesAfter *
                     Math.pow(2, Math.min(sentUpdate.tryCount - 1, 3));
 
-                const now = Date.now();
                 if (lastTryTime + retryAfter <= now) {
-                    sentUpdate.tryCount += 1;
-                    sentUpdate.lastTryTimeMs = now;
-                    let [recordName, inst, branch] = branchKey.split('/');
-                    if (!recordName) {
-                        recordName = null;
-                    }
-                    this._sendAddUpdates(
-                        recordName,
-                        inst,
-                        branch,
-                        sentUpdate.updates,
-                        updateId
-                    );
+                    shouldResend = true;
+                    break;
                 }
             }
+
+            if (!shouldResend) {
+                continue;
+            }
+
+            let [recordName, inst, branch] = branchKey.split('/');
+            if (!recordName) {
+                recordName = null;
+            }
+
+            // Batch all of the pending updates into a single message
+            // instead of sending one message per pending update.
+            const sentUpdate = this._consolidateSentUpdates(updates);
+            if (!sentUpdate) {
+                continue;
+            }
+            sentUpdate.tryCount += 1;
+            sentUpdate.lastTryTimeMs = now;
+            this._sendAddUpdates(
+                recordName,
+                inst,
+                branch,
+                sentUpdate.updates,
+                sentUpdate.updateId
+            );
         }
+    }
+
+    /**
+     * Combines all of the unacknowledged updates in the given list into a single entry so that they can be sent in a single message.
+     * If the list contains multiple entries, then they are replaced with a new entry that has a new update ID.
+     * A new ID is used so that acknowledgements for previously sent (partial) messages do not mark the combined updates as received.
+     * Returns the single entry that remains in the list, or null if the list is empty.
+     * @param list The list of sent updates.
+     */
+    private _consolidateSentUpdates(
+        list: Map<number, SentUpdates>
+    ): SentUpdates | null {
+        if (list.size <= 0) {
+            return null;
+        } else if (list.size === 1) {
+            return list.values().next().value;
+        }
+
+        const entries = [...list.values()].sort(
+            (a, b) => a.updateId - b.updateId
+        );
+        this._updateCounter += 1;
+        const combined: SentUpdates = {
+            updates: entries.flatMap((e) => e.updates),
+            updateId: this._updateCounter,
+            sentTimeMs: Math.min(...entries.map((e) => e.sentTimeMs)),
+            lastTryTimeMs: Math.max(...entries.map((e) => e.lastTryTimeMs)),
+            tryCount: Math.max(...entries.map((e) => e.tryCount)),
+        };
+
+        list.clear();
+        list.set(combined.updateId, combined);
+        return combined;
     }
 
     constructor(connection: ConnectionClient) {
@@ -245,13 +293,20 @@ export class InstRecordsClient {
                                     branch
                                 );
 
-                                for (let [key, value] of list) {
+                                // Send all of the pending updates in a single message.
+                                // Sending a separate message for each pending update
+                                // can overwhelm the server when a client has built up
+                                // a lot of updates while disconnected.
+                                const pending =
+                                    this._consolidateSentUpdates(list);
+                                if (pending) {
+                                    pending.lastTryTimeMs = Date.now();
                                     this._sendAddUpdates(
                                         recordName,
                                         inst,
                                         branch,
-                                        value.updates,
-                                        key
+                                        pending.updates,
+                                        pending.updateId
                                     );
                                 }
                             }
