@@ -82,7 +82,10 @@ import {
 } from './SubscriptionConfiguration';
 import type { ComIdConfig, ComIdPlayerConfig } from './ComIdConfig';
 import { isActiveSubscription } from './Utils';
-import type { SystemNotificationMessenger } from './SystemNotificationMessenger';
+import type {
+    CustomDomainNotificationActions,
+    SystemNotificationMessenger,
+} from './SystemNotificationMessenger';
 import type {
     CasualOSConfig,
     Result,
@@ -1624,6 +1627,11 @@ export class RecordsController {
         };
 
         await this._store.saveCustomDomain(customDomain);
+        await this._sendCustomDomainNotification(
+            customDomain,
+            'created',
+            studio.comId
+        );
 
         const verificationDnsRecord =
             await this._domainNameValidator.getVerificationDNSRecord(
@@ -1680,6 +1688,7 @@ export class RecordsController {
         }
 
         await this._store.deleteCustomDomain(customDomain.id);
+        await this._sendCustomDomainNotification(customDomain, 'deleted');
 
         return success(undefined);
     }
@@ -1906,6 +1915,10 @@ export class RecordsController {
             consecutiveFailedChecks: 0,
         });
 
+        if (customDomain.verified !== true) {
+            await this._sendCustomDomainNotification(customDomain, 'verified');
+        }
+
         return success();
     }
 
@@ -1993,6 +2006,13 @@ export class RecordsController {
                     lastCheckedAtMs: nowMs,
                     consecutiveFailedChecks,
                 });
+
+                if (shouldUnverify) {
+                    await this._sendCustomDomainNotification(
+                        domain,
+                        'unverified'
+                    );
+                }
             }
 
             if (domains.length < batchSize) {
@@ -2009,6 +2029,46 @@ export class RecordsController {
             failed,
             unverifiedDomainIds,
         });
+    }
+
+    /**
+     * Sends a custom_domain records notification for the given domain.
+     * Errors are logged and not thrown, so that a notification failure never fails the domain operation.
+     * @param domain The custom domain that the notification is for.
+     * @param action The action that was taken on the domain.
+     * @param comId The comID of the studio that owns the domain. If omitted, then the studio is loaded from the store.
+     */
+    private async _sendCustomDomainNotification(
+        domain: CustomDomain,
+        action: CustomDomainNotificationActions,
+        comId?: string | null
+    ): Promise<void> {
+        if (!this._messenger) {
+            return;
+        }
+
+        try {
+            if (comId === undefined) {
+                const studio = await this._store.getStudioById(domain.studioId);
+                comId = studio?.comId ?? null;
+            }
+
+            await this._messenger.sendRecordNotification({
+                timeMs: Date.now(),
+                resource: 'custom_domain',
+                action,
+                recordName: null,
+                resourceId: domain.id,
+                domainName: domain.domainName,
+                studioId: domain.studioId,
+                comId: comId ?? null,
+            });
+        } catch (err) {
+            console.error(
+                `[RecordsController] [_sendCustomDomainNotification] Unable to send the ${action} notification for custom domain ${domain.domainName} (${domain.id}):`,
+                err
+            );
+        }
     }
 
     /**

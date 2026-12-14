@@ -141,6 +141,11 @@
     -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
     -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
     -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
+-   Added `custom_domain` records notifications for when a custom domain is created, verified, unverified, or deleted ([#909](https://github.com/casual-simulation/casualos/issues/909)).
+    -   They are sent through the existing system notification messengers (Slack, Telegram, etc.) and can be filtered with the `resources` and `actions` options of the notifications filter.
+    -   The notification includes the domain name, the domain ID (as `resourceId`), the studio ID, and the studio's comID.
+    -   `verified` is only sent when a domain changes from unverified to verified, and `unverified` is sent when the periodic re-verification job marks a domain as unverified.
+    -   A failure to send a notification is logged and does not fail the domain operation.
 -   Added custom login emails for comIDs ([#884](https://github.com/casual-simulation/casualos/issues/884)).
     -   Studio admins can set the subject, plain-text body and an optional HTML body of the email that users get when they request a login code for the studio's comID (by comID, custom domain or login studio ID).
     -   Templates support the `{{code}}`, `{{address}}`, `{{comId}}`, `{{studioName}}` and `{{expiresInMinutes}}` placeholders. The text and HTML bodies must include `{{code}}`, unknown placeholders are rejected, and placeholder values are HTML-escaped in the HTML body.

@@ -6604,6 +6604,43 @@ describe('RecordsController', () => {
             );
         });
 
+        it('should send a custom_domain created notification', async () => {
+            domainNameValidator.getVerificationDNSRecord.mockResolvedValue(
+                success([])
+            );
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'example.com',
+            });
+
+            expect(result).toEqual(success([]));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'created',
+                    recordName: null,
+                    resourceId: 'test-domain-id',
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a notification if the domain could not be added', async () => {
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'https://example.com/path',
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should return domain_already_verified if another studio has already verified the domain', async () => {
             await store.addStudio({
                 id: 'other-studio',
@@ -7109,6 +7146,63 @@ describe('RecordsController', () => {
 
             const domains = await store.listCustomDomainsByStudioId(studioId);
             expect(domains).toHaveLength(0);
+        });
+
+        it('should send a custom_domain deleted notification', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success(undefined));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'deleted',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should still delete the domain if the notification fails', async () => {
+            const errorSpy = jest
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            const sendSpy = jest
+                .spyOn(store, 'sendRecordNotification')
+                .mockRejectedValue(new Error('failed'));
+
+            try {
+                const result = await manager.deleteCustomDomain({
+                    userId,
+                    customDomainId: domainId,
+                });
+
+                expect(result).toEqual(success(undefined));
+                expect(sendSpy).toHaveBeenCalled();
+                expect(errorSpy).toHaveBeenCalled();
+                expect(
+                    await store.listCustomDomainsByStudioId(studioId)
+                ).toHaveLength(0);
+            } finally {
+                sendSpy.mockRestore();
+                errorSpy.mockRestore();
+            }
+        });
+
+        it('should not send a notification if the user is not authorized', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId: 'other-user',
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
         });
 
         it('should work with users who have admin role in the studio', async () => {
@@ -7951,6 +8045,65 @@ describe('RecordsController', () => {
             expect(domain?.verified).toBe(true);
         });
 
+        it('should send a custom_domain verified notification', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'verified',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a verified notification if the domain was already verified', async () => {
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
+        it('should not send a notification if verification fails', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(
+                failure({
+                    errorCode: 'invalid_request',
+                    errorMessage: 'DNS verification record not found.',
+                })
+            );
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should use the stored expectedHostName', async () => {
             await store.saveCustomDomain({
                 id: domainId,
@@ -8259,6 +8412,7 @@ describe('RecordsController', () => {
             expect(
                 await store.getVerifiedCustomDomainByName('one.example.com')
             ).not.toBe(null);
+            expect(store.recordsNotifications).toEqual([]);
         });
 
         it('should unverify a domain after the configured number of failed checks in a row', async () => {
@@ -8308,6 +8462,19 @@ describe('RecordsController', () => {
                 verified: true,
                 consecutiveFailedChecks: 0,
             });
+
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'unverified',
+                    recordName: null,
+                    resourceId: 'domain-1',
+                    domainName: 'one.example.com',
+                    studioId,
+                    comId: null,
+                    timeMs: 1000,
+                },
+            ]);
 
             // Unverified domains are no longer checked
             domainNameValidator.validateDomainName.mockClear();
