@@ -194,6 +194,21 @@
     -   The merge now takes the source branch's `pnpm-lock.yaml` as a whole instead of merging it hunk by hunk with `-X theirs`. `lerna version` then updates it for the new package versions.
     -   The workflow now runs `pnpm install --frozen-lockfile` before pushing, so a lockfile that doesn't install is never pushed to the target branch.
 
+### :bug: Bug Fixes
+
+-   Updated NPM packages to fix security vulnerabilities reported by `pnpm audit`.
+    -   Updated `vite` to v6.4.5 (along with `@vitejs/plugin-vue2`, `@vitejs/plugin-basic-ssl`, `vite-plugin-pwa`, and `vite-plugin-singlefile`).
+    -   Updated `axios`, `zod`, `minio`, `cassandra-driver`, `prisma`, `rollup`, `simple-git`, `tar`, `lerna`, `eslint`, `@pulumi/pulumi`, and `@playwright/test`.
+    -   Added `pnpm` overrides that move vulnerable transitive dependencies to patched versions within the same major version.
+    -   Removed the unused `precise-commits` dev dependency.
+    -   Updated the OpenTelemetry SDK packages to v2 (`@opentelemetry/sdk-node` and the related exporter and instrumentation packages to v0.223, `@opentelemetry/auto-instrumentations-node` to v0.81).
+        -   Replaced the deprecated `@opentelemetry/instrumentation-redis-4` package with `@opentelemetry/instrumentation-redis`.
+        -   **Telemetry changes:** The HTTP instrumentation now uses the stable OpenTelemetry semantic conventions. Dashboards, alerts, and queries that use the old names need to be updated:
+            -   `http.method` is now `http.request.method`.
+            -   `http.status_code` is now `http.response.status_code`.
+            -   `http.url` and `http.target` are now `url.full` and `url.path`.
+            -   The `http.server.duration` and `http.client.duration` metrics (in milliseconds) are now `http.server.request.duration` and `http.client.request.duration` (in seconds).
+
 ## V4.2.7
 
 #### Date: 8/13/2026
