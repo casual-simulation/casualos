@@ -205,6 +205,26 @@ export interface AIChatOptions extends RecordActionOptions {
      * Whether prompt caching should be enabled for providers that support it.
      */
     enableCaching?: boolean;
+
+    /**
+     * Server-side tools the model may call during this request.
+     *
+     * Tools are available only when `ai.chat.tools.enabled` is true in the server configuration,
+     * and only for the built-in tools that configuration turns on.
+     *
+     * - `true` offers every tool the server has enabled.
+     * - An array of names, such as `['get_weather']`, offers only those tools.
+     * - `false` or omitting this option does not offer tools.
+     *
+     * Built-in tools are `get_current_time`, `get_weather`, `fetch_url`, and `web_search`.
+     * `web_search` is offered only when the server has a Brave or Tavily API key.
+     *
+     * @example Ask for the weather in Paris.
+     * const response = await ai.chat("What is the weather in Paris?", {
+     *     tools: ['get_weather']
+     * });
+     */
+    tools?: boolean | string[];
 }
 
 /**

@@ -15,12 +15,13 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import type {
-    AIChatInterface,
-    AIChatInterfaceRequest,
-    AIChatInterfaceResponse,
-    AIChatInterfaceStreamResponse,
-    AIChatMessage,
+import {
+    warnIfToolsIgnored,
+    type AIChatInterface,
+    type AIChatInterfaceRequest,
+    type AIChatInterfaceResponse,
+    type AIChatInterfaceStreamResponse,
+    type AIChatMessage,
 } from './AIChatInterface';
 import { traced } from './tracing/TracingDecorators';
 import type { SpanOptions } from '@opentelemetry/api';
@@ -63,6 +64,11 @@ export class AnthropicAIChatInterface implements AIChatInterface {
     async chat(
         request: AIChatInterfaceRequest
     ): Promise<AIChatInterfaceResponse> {
+        // TODO(ai-tools): Server-side tool calling is implemented for AWS Bedrock
+        // (see AIChatToolLoop). This provider still ignores request.tools.
+        // Map Anthropic Messages `tool_use` and `tool_result` blocks before
+        // offering tools to Claude models.
+        warnIfToolsIgnored('AnthropicAIChatInterface', request);
         try {
             const maxTokens = await this._getMaxTokensForRequest(request);
 
@@ -124,6 +130,8 @@ export class AnthropicAIChatInterface implements AIChatInterface {
     async *chatStream(
         request: AIChatInterfaceRequest
     ): AsyncIterable<AIChatInterfaceStreamResponse> {
+        // TODO(ai-tools): Streamed Anthropic tool use is not mapped yet. See chat().
+        warnIfToolsIgnored('AnthropicAIChatInterface', request);
         try {
             const maxTokens = await this._getMaxTokensForRequest(request);
 
