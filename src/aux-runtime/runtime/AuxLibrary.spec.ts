@@ -2528,6 +2528,31 @@ describe('AuxLibrary', () => {
                 expect(context.actions).toEqual([expected]);
             });
 
+            it('should pass a tool selection through to the chat action', () => {
+                const promise: any = library.api.ai.chat(
+                    'What is the weather?',
+                    {
+                        tools: ['get_weather'],
+                    }
+                );
+
+                const expected = aiChat(
+                    [
+                        {
+                            role: 'user',
+                            content: 'What is the weather?',
+                        },
+                    ],
+                    {
+                        tools: ['get_weather'],
+                    },
+                    context.tasks.size
+                );
+
+                expect(promise[ORIGINAL_OBJECT]).toEqual(expected);
+                expect(context.actions).toEqual([expected]);
+            });
+
             it('should include recordName in options', () => {
                 const promise: any = library.api.ai.chat('hello, world!', {
                     recordName: 'myRecord',
