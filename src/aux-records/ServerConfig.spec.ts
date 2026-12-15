@@ -2499,6 +2499,28 @@ describe('serverConfigSchema', () => {
             expect(result.success).toBe(false);
         });
 
+        it('should parse per-model unsupported inference parameters', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                    unsupportedInferenceParameters: {
+                        'us.amazon.ergo-1.0': ['temperature', 'topP'],
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(
+                result.data.bedrock.unsupportedInferenceParameters
+            ).toEqual({
+                'us.amazon.ergo-1.0': ['temperature', 'topP'],
+            });
+        });
+
         it('should reject a session token without credentials', () => {
             const result = serverConfigSchema.safeParse({
                 bedrock: {

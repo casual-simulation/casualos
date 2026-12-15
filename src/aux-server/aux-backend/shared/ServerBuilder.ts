@@ -1777,6 +1777,8 @@ export class ServerBuilder implements SubscriptionLike {
                 sessionToken: options.bedrock.sessionToken,
                 endpoint: options.bedrock.endpoint,
                 promptCaching: options.bedrock.promptCaching,
+                unsupportedInferenceParameters:
+                    options.bedrock.unsupportedInferenceParameters,
             });
             hasChatInterface = true;
         }

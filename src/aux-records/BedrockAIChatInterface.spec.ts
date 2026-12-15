@@ -732,6 +732,210 @@ describe('BedrockAIChatInterface', () => {
     });
 });
 
+describe('unsupported inference parameters', () => {
+    const ERGO = 'us.amazon.ergo-1.0';
+
+    beforeEach(() => {
+        sendMock.mockReset();
+        ConverseCommandMock.mockClear();
+        ConverseStreamCommandMock.mockClear();
+        jest.spyOn(console, 'warn').mockImplementation(() => {
+            // Expected when a model rejects an inference parameter.
+        });
+        jest.spyOn(console, 'log').mockImplementation(() => {
+            // Token logs are not part of these assertions.
+        });
+        jest.spyOn(console, 'error').mockImplementation(() => {
+            // Failed attempts are asserted through the returned choices.
+        });
+    });
+
+    function ergoInterface(
+        unsupported?: readonly ('temperature' | 'topP' | 'maxTokens')[]
+    ) {
+        return new BedrockAIChatInterface({
+            region: 'us-east-1',
+            unsupportedInferenceParameters: unsupported
+                ? { [ERGO]: unsupported }
+                : undefined,
+            client: { send: sendMock } as unknown as BedrockRuntimeClient,
+        });
+    }
+
+    it('retries chat once without temperature and then skips it', async () => {
+        const chatInterface = ergoInterface();
+        sendMock
+            .mockRejectedValueOnce(
+                validationError(
+                    "This model doesn't support the temperature field. Remove temperature and try again."
+                )
+            )
+            .mockResolvedValueOnce(textResponse('Ok'));
+
+        const result = await chatInterface.chat(
+            request({
+                model: ERGO,
+                temperature: 0.2,
+                topP: 0.9,
+                maxTokens: 32,
+            })
+        );
+
+        expect(result.choices[0].content).toBe('Ok');
+        expect(ConverseCommandMock.mock.calls[0][0].inferenceConfig).toEqual({
+            temperature: 0.2,
+            topP: 0.9,
+            maxTokens: 32,
+        });
+        expect(ConverseCommandMock.mock.calls[1][0].inferenceConfig).toEqual({
+            topP: 0.9,
+            maxTokens: 32,
+        });
+
+        ConverseCommandMock.mockClear();
+        sendMock.mockClear();
+        sendMock.mockResolvedValueOnce(textResponse('Again'));
+        await chatInterface.chat(
+            request({
+                model: ERGO,
+                temperature: 0.2,
+                topP: 0.9,
+            })
+        );
+
+        expect(sendMock).toHaveBeenCalledTimes(1);
+        expect(
+            ConverseCommandMock.mock.calls[0][0].inferenceConfig
+        ).toEqual({ topP: 0.9 });
+    });
+
+    it('retries a stream that fails before any output and caches top_p', async () => {
+        const chatInterface = ergoInterface();
+        sendMock
+            .mockResolvedValueOnce({
+                stream: (async function* () {
+                    yield {
+                        validationException: {
+                            message:
+                                "This model doesn't support the top_p field. Remove top_p and try again.",
+                        },
+                    };
+                })(),
+            })
+            .mockResolvedValueOnce({
+                stream: (async function* () {
+                    yield {
+                        contentBlockDelta: {
+                            delta: { text: 'Hi' },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                })(),
+            });
+
+        const chunks: AIChatInterfaceStreamResponse[] = [];
+        for await (const chunk of chatInterface.chatStream(
+            request({
+                model: ERGO,
+                temperature: 0.4,
+                topP: 0.8,
+            })
+        )) {
+            chunks.push(chunk);
+        }
+
+        expect(chunks.map((chunk) => chunk.choices[0]?.content)).toEqual([
+            'Hi',
+        ]);
+        expect(
+            ConverseStreamCommandMock.mock.calls[0][0].inferenceConfig
+        ).toMatchObject({ temperature: 0.4, topP: 0.8 });
+        expect(
+            ConverseStreamCommandMock.mock.calls[1][0].inferenceConfig
+        ).toEqual({ temperature: 0.4 });
+
+        ConverseStreamCommandMock.mockClear();
+        sendMock.mockClear();
+        sendMock.mockResolvedValueOnce({
+            stream: (async function* () {
+                yield {
+                    contentBlockDelta: {
+                        delta: { text: 'Next' },
+                        contentBlockIndex: 0,
+                    },
+                };
+            })(),
+        });
+        const cached: AIChatInterfaceStreamResponse[] = [];
+        for await (const chunk of chatInterface.chatStream(
+            request({ model: ERGO, temperature: 0.4, topP: 0.8 })
+        )) {
+            cached.push(chunk);
+        }
+
+        expect(sendMock).toHaveBeenCalledTimes(1);
+        expect(
+            ConverseStreamCommandMock.mock.calls[0][0].inferenceConfig
+        ).toEqual({ temperature: 0.4 });
+        expect(cached[0].choices[0].content).toBe('Next');
+    });
+
+    it('does not retry a stream after output has already been sent', async () => {
+        const chatInterface = ergoInterface();
+        sendMock.mockResolvedValueOnce({
+            stream: (async function* () {
+                yield {
+                    contentBlockDelta: {
+                        delta: { text: 'Partial' },
+                        contentBlockIndex: 0,
+                    },
+                };
+                yield {
+                    validationException: {
+                        message:
+                            "This model doesn't support the max_tokens field. Remove max_tokens and try again.",
+                    },
+                };
+            })(),
+        });
+
+        const chunks: AIChatInterfaceStreamResponse[] = [];
+        for await (const chunk of chatInterface.chatStream(
+            request({ model: ERGO, maxTokens: 16, temperature: 1 })
+        )) {
+            chunks.push(chunk);
+        }
+
+        expect(sendMock).toHaveBeenCalledTimes(1);
+        expect(chunks.map((chunk) => chunk.choices[0]?.content)).toEqual([
+            'Partial',
+            "Error: This model doesn't support the max_tokens field. Remove max_tokens and try again.",
+        ]);
+    });
+
+    it('omits parameters declared in the server config without a failed request', async () => {
+        const chatInterface = ergoInterface(['temperature']);
+        sendMock.mockResolvedValueOnce(textResponse('Ready'));
+
+        await chatInterface.chat(
+            request({
+                model: ERGO,
+                temperature: 1,
+                topP: 0.5,
+            })
+        );
+
+        expect(sendMock).toHaveBeenCalledTimes(1);
+        expect(converseInput().inferenceConfig).toEqual({ topP: 0.5 });
+    });
+});
+
+function validationError(message: string): Error {
+    const error = new Error(message);
+    error.name = 'ValidationException';
+    return error;
+}
+
 function request(
     overrides: Partial<AIChatInterfaceRequest> = {}
 ): AIChatInterfaceRequest {

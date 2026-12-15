@@ -917,6 +917,17 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                 .describe(
                     'Whether chat requests that enable prompt caching should send a Bedrock cache checkpoint. Defaults to false. Leave this off unless the configured models support prompt caching, because Bedrock rejects checkpoints for models that do not.'
                 ),
+            unsupportedInferenceParameters: z
+                .record(
+                    z.string().min(1),
+                    z
+                        .array(z.enum(['temperature', 'topP', 'maxTokens']))
+                        .min(1)
+                )
+                .optional()
+                .describe(
+                    'Inference parameters that must not be sent to specific models, keyed by model id or inference profile id. For example, { "us.amazon.ergo-1.0": ["temperature"] }. The server also learns these from Bedrock ValidationException responses and skips them on later requests. topP covers the Converse topP field (AWS may call it top_p). maxTokens covers maxTokens (AWS may call it max_tokens).'
+                ),
         })
         .superRefine((value, ctx) => {
             const hasAccessKey = !!value.accessKeyId;

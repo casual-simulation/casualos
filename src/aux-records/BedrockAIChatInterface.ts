@@ -19,6 +19,7 @@ import type {
     ContentBlock,
     ConverseCommandInput,
     ConverseCommandOutput,
+    ConverseStreamCommandOutput,
     ConverseStreamOutput,
     ImageFormat,
     InferenceConfiguration,
@@ -60,6 +61,23 @@ const SPAN_OPTIONS: SpanOptions = {
 const REQUEST_METADATA_PATTERN = /^[A-Za-z0-9\s:_@$#=/+,\-.]{1,256}$/;
 
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Converse inference parameters that some Bedrock models reject.
+ *
+ * `topP` is the Converse field. AWS error text may say `topP` or `top_p`.
+ * `maxTokens` may appear as `maxTokens` or `max_tokens`.
+ */
+export type BedrockInferenceParameter = 'temperature' | 'topP' | 'maxTokens';
+
+const INFERENCE_PARAMETER_PATTERNS: {
+    parameter: BedrockInferenceParameter;
+    pattern: RegExp;
+}[] = [
+    { parameter: 'temperature', pattern: /\btemperature\b/i },
+    { parameter: 'topP', pattern: /\btop[_\s-]?p\b/i },
+    { parameter: 'maxTokens', pattern: /\bmax[_\s-]?tokens\b/i },
+];
 
 const STREAM_EXCEPTION_KEYS = [
     'internalServerException',
@@ -114,6 +132,17 @@ export interface BedrockAIChatOptions {
     endpoint?: string;
 
     /**
+     * Inference parameters that should never be sent for specific models.
+     *
+     * Keys are Bedrock model ids or inference profile ids. The provider also
+     * learns unsupported parameters from ValidationException responses and
+     * remembers them for the life of this process.
+     */
+    unsupportedInferenceParameters?: {
+        [model: string]: readonly BedrockInferenceParameter[];
+    };
+
+    /**
      * Whether to send a Bedrock prompt-cache checkpoint when a chat request
      * has caching enabled.
      *
@@ -139,6 +168,10 @@ export interface BedrockAIChatOptions {
 export class BedrockAIChatInterface implements AIChatInterface {
     private _client: BedrockRuntimeClient;
     private _promptCaching: boolean;
+    private _unsupportedInferenceParameters = new Map<
+        string,
+        Set<BedrockInferenceParameter>
+    >();
 
     constructor(options: BedrockAIChatOptions) {
         if (!options.region || options.region.trim().length === 0) {
@@ -170,6 +203,11 @@ export class BedrockAIChatInterface implements AIChatInterface {
         }
 
         this._promptCaching = options.promptCaching ?? false;
+        for (const [model, parameters] of Object.entries(
+            options.unsupportedInferenceParameters ?? {}
+        )) {
+            this.rememberUnsupportedParameters(model, parameters);
+        }
         this._client =
             options.client ??
             new BedrockRuntimeClient({
@@ -183,72 +221,114 @@ export class BedrockAIChatInterface implements AIChatInterface {
     async chat(
         request: AIChatInterfaceRequest
     ): Promise<AIChatInterfaceResponse> {
-        try {
+        const omitted = this.omittedInferenceParameters(request.model);
+
+        for (let attempt = 0; attempt < 2; attempt++) {
             const built = buildConverseInput(
                 request,
-                this._promptCaching && request.enableCaching === true
+                this._promptCaching && request.enableCaching === true,
+                omitted
             );
             if (built.success === false) {
                 return errorResponse(built.error);
             }
 
-            const response = (await this._client.send(
-                new ConverseCommand(built.input)
-            )) as ConverseCommandOutput;
+            try {
+                const response = (await this._client.send(
+                    new ConverseCommand(built.input)
+                )) as ConverseCommandOutput;
 
-            const message = response.output?.message;
-            if (!message) {
+                const message = response.output?.message;
+                if (!message) {
+                    return {
+                        ...errorResponse('Bedrock returned no message.'),
+                        ...payloadField(response),
+                    };
+                }
+
+                const usage = tokenUsage(response.usage);
+                console.log(
+                    `[BedrockAIChatInterface] [${request.userId}] [chat]: Total tokens: ${usage.totalTokens}`
+                );
+
+                const payload = toSerializable(response);
                 return {
-                    ...errorResponse('Bedrock returned no message.'),
+                    choices: [
+                        mapAssistantMessage(
+                            message.content,
+                            response.stopReason,
+                            payload
+                        ),
+                    ],
+                    totalTokens: usage.totalTokens,
+                    inputTokens: usage.inputTokens,
+                    outputTokens: usage.outputTokens,
                     ...payloadField(response),
                 };
-            }
+            } catch (err) {
+                if (
+                    this.noteUnsupportedParameters(
+                        request.model,
+                        unsupportedParametersFromError(err),
+                        omitted,
+                        attempt
+                    )
+                ) {
+                    continue;
+                }
 
-            const usage = tokenUsage(response.usage);
-            console.log(
-                `[BedrockAIChatInterface] [${request.userId}] [chat]: Total tokens: ${usage.totalTokens}`
-            );
-
-            const payload = toSerializable(response);
-            return {
-                choices: [
-                    mapAssistantMessage(
-                        message.content,
-                        response.stopReason,
-                        payload
-                    ),
-                ],
-                totalTokens: usage.totalTokens,
-                inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                ...payloadField(response),
-            };
-        } catch (err) {
-            const message = readError(err);
-            if (message) {
-                return errorResponse(message);
+                const message = readError(err);
+                if (message) {
+                    return errorResponse(message);
+                }
+                throw err;
             }
-            throw err;
         }
+
+        return errorResponse('Bedrock rejected the inference parameters.');
     }
 
     @traced(TRACE_NAME, SPAN_OPTIONS)
     async *chatStream(
         request: AIChatInterfaceRequest
     ): AsyncIterable<AIChatInterfaceStreamResponse> {
-        try {
+        const omitted = this.omittedInferenceParameters(request.model);
+
+        for (let attempt = 0; attempt < 2; attempt++) {
             const built = buildConverseInput(
                 request,
-                this._promptCaching && request.enableCaching === true
+                this._promptCaching && request.enableCaching === true,
+                omitted
             );
             if (built.success === false) {
                 yield streamError(built.error);
                 return;
             }
 
-            const response = await this._client.send(
-                new ConverseStreamCommand(built.input)
-            );
+            let response: ConverseStreamCommandOutput;
+            try {
+                response = (await this._client.send(
+                    new ConverseStreamCommand(built.input)
+                )) as ConverseStreamCommandOutput;
+            } catch (err) {
+                if (
+                    this.noteUnsupportedParameters(
+                        request.model,
+                        unsupportedParametersFromError(err),
+                        omitted,
+                        attempt
+                    )
+                ) {
+                    continue;
+                }
+
+                const message = readError(err);
+                if (message) {
+                    yield streamError(message);
+                    return;
+                }
+                throw err;
+            }
 
             if (!response.stream) {
                 yield streamError('Bedrock returned an empty stream.');
@@ -256,13 +336,28 @@ export class BedrockAIChatInterface implements AIChatInterface {
             }
 
             const openTools = new Map<number, OpenToolUse>();
+            let yieldedOutput = false;
+            let retry = false;
 
-            for await (const event of response.stream) {
-                const exception = streamExceptionMessage(event);
-                if (exception) {
-                    yield streamError(exception);
-                    return;
-                }
+            try {
+                for await (const event of response.stream) {
+                    const exception = streamExceptionMessage(event);
+                    if (exception) {
+                        if (
+                            !yieldedOutput &&
+                            this.noteUnsupportedParameters(
+                                request.model,
+                                unsupportedParametersFromMessage(exception),
+                                omitted,
+                                attempt
+                            )
+                        ) {
+                            retry = true;
+                            break;
+                        }
+                        yield streamError(exception);
+                        return;
+                    }
 
                 const toolStart = event.contentBlockStart?.start?.toolUse;
                 if (toolStart) {
@@ -277,6 +372,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
 
                 const delta = event.contentBlockDelta?.delta;
                 if (typeof delta?.text === 'string' && delta.text.length > 0) {
+                    yieldedOutput = true;
                     yield {
                         choices: [
                             {
@@ -304,6 +400,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
                     const tool = openTools.get(index);
                     if (tool) {
                         openTools.delete(index);
+                        yieldedOutput = true;
                         yield {
                             choices: [
                                 {
@@ -327,6 +424,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
                 }
 
                 if (event.messageStop?.stopReason) {
+                    yieldedOutput = true;
                     yield {
                         choices: [
                             {
@@ -348,6 +446,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
                     console.log(
                         `[BedrockAIChatInterface] [${request.userId}] [chatStream]: Total tokens: ${usage.totalTokens}`
                     );
+                    yieldedOutput = true;
                     yield {
                         choices: [],
                         totalTokens: usage.totalTokens,
@@ -357,14 +456,93 @@ export class BedrockAIChatInterface implements AIChatInterface {
                     };
                 }
             }
-        } catch (err) {
-            const message = readError(err);
-            if (message) {
-                yield streamError(message);
-                return;
+            } catch (err) {
+                if (
+                    !yieldedOutput &&
+                    this.noteUnsupportedParameters(
+                        request.model,
+                        unsupportedParametersFromError(err),
+                        omitted,
+                        attempt
+                    )
+                ) {
+                    continue;
+                }
+
+                const message = readError(err);
+                if (message) {
+                    yield streamError(message);
+                    return;
+                }
+                throw err;
             }
-            throw err;
+
+            if (retry) {
+                continue;
+            }
+            return;
         }
+    }
+
+    private omittedInferenceParameters(
+        model: string
+    ): Set<BedrockInferenceParameter> {
+        return new Set(this._unsupportedInferenceParameters.get(model) ?? []);
+    }
+
+    /**
+     * Records unsupported parameters and reports whether this attempt should
+     * be retried once without them. A retry happens only on the first attempt
+     * and only for a parameter that was still being sent.
+     */
+    private noteUnsupportedParameters(
+        model: string,
+        parameters: readonly BedrockInferenceParameter[],
+        omitted: Set<BedrockInferenceParameter>,
+        attempt: number
+    ): boolean {
+        if (parameters.length === 0) {
+            return false;
+        }
+
+        const learned = this.rememberUnsupportedParameters(model, parameters);
+        if (learned.length > 0) {
+            console.warn(
+                `[BedrockAIChatInterface] Model (${model}) does not support inference parameter(s): ${learned.join(
+                    ', '
+                )}. Later requests will omit them.`
+            );
+        }
+
+        const novel = parameters.filter((parameter) => !omitted.has(parameter));
+        if (attempt !== 0 || novel.length === 0) {
+            return false;
+        }
+
+        for (const parameter of novel) {
+            omitted.add(parameter);
+        }
+        return true;
+    }
+
+    private rememberUnsupportedParameters(
+        model: string,
+        parameters: readonly BedrockInferenceParameter[]
+    ): BedrockInferenceParameter[] {
+        let known = this._unsupportedInferenceParameters.get(model);
+        if (!known) {
+            known = new Set();
+            this._unsupportedInferenceParameters.set(model, known);
+        }
+
+        const learned: BedrockInferenceParameter[] = [];
+        for (const parameter of parameters) {
+            if (!known.has(parameter)) {
+                known.add(parameter);
+                learned.push(parameter);
+            }
+        }
+        return learned;
     }
 }
 
@@ -426,7 +604,8 @@ type BuildResult =
 
 function buildConverseInput(
     request: AIChatInterfaceRequest,
-    usePromptCache: boolean
+    usePromptCache: boolean,
+    omitted: ReadonlySet<BedrockInferenceParameter> = new Set()
 ): BuildResult {
     const system: SystemContentBlock[] = [];
     const messages: Message[] = [];
@@ -507,7 +686,7 @@ function buildConverseInput(
         input.system = system;
     }
 
-    const inferenceConfig = inferenceConfigFor(request);
+    const inferenceConfig = inferenceConfigFor(request, omitted);
     if (inferenceConfig) {
         input.inferenceConfig = inferenceConfig;
     }
@@ -715,16 +894,23 @@ function pushMessage(
 }
 
 function inferenceConfigFor(
-    request: AIChatInterfaceRequest
+    request: AIChatInterfaceRequest,
+    omitted: ReadonlySet<BedrockInferenceParameter>
 ): InferenceConfiguration | undefined {
     const config: InferenceConfiguration = {};
-    if (typeof request.maxTokens === 'number') {
+    if (
+        typeof request.maxTokens === 'number' &&
+        !omitted.has('maxTokens')
+    ) {
         config.maxTokens = request.maxTokens;
     }
-    if (typeof request.temperature === 'number') {
+    if (
+        typeof request.temperature === 'number' &&
+        !omitted.has('temperature')
+    ) {
         config.temperature = request.temperature;
     }
-    if (typeof request.topP === 'number') {
+    if (typeof request.topP === 'number' && !omitted.has('topP')) {
         config.topP = request.topP;
     }
     if (request.stopWords && request.stopWords.length > 0) {
@@ -930,6 +1116,48 @@ function toSerializable(value: unknown): unknown {
     } catch {
         return undefined;
     }
+}
+
+function unsupportedParametersFromError(
+    err: unknown
+): BedrockInferenceParameter[] {
+    if (!isValidationException(err)) {
+        return [];
+    }
+    const message = err instanceof Error ? err.message : '';
+    return unsupportedParametersFromMessage(message);
+}
+
+function isValidationException(err: unknown): boolean {
+    if (!err || typeof err !== 'object') {
+        return false;
+    }
+    return (err as { name?: string }).name === 'ValidationException';
+}
+
+/**
+ * Reads a Bedrock ValidationException that names an inference parameter the
+ * model does not accept. Matches the wording AWS returns, for example
+ * "This model doesn't support the temperature field. Remove temperature and
+ * try again." `top_p` and `max_tokens` are accepted aliases.
+ */
+function unsupportedParametersFromMessage(
+    message: string
+): BedrockInferenceParameter[] {
+    const unsupported =
+        /does(?:\s|n['’]t|\s+not)\s+support/i.test(message) ||
+        /is(?:\s|n['’]t|\s+not)\s+supported/i.test(message) ||
+        /isn['’]t supported/i.test(message) ||
+        /not permitted/i.test(message) ||
+        /remove\s+[A-Za-z_]+\s+and try again/i.test(message);
+
+    if (!unsupported) {
+        return [];
+    }
+
+    return INFERENCE_PARAMETER_PATTERNS.filter(({ pattern }) =>
+        pattern.test(message)
+    ).map(({ parameter }) => parameter);
 }
 
 function streamExceptionMessage(event: ConverseStreamOutput): string | null {
