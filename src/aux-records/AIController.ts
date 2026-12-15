@@ -28,7 +28,11 @@ import type {
     AIChatInterface,
     AIChatInterfaceStreamResponse,
     AIChatMessage,
+    AIChatToolDefinition,
+    AIFunctionCall,
 } from './AIChatInterface';
+import type { AIChatToolsConfig, AIToolRegistry } from './ai-tools';
+import { runAIChatToolLoop, streamAIChatToolLoop } from './ai-tools';
 import type {
     AIGenerateSkyboxInterface,
     AIGenerateSkyboxInterfaceBlockadeLabsOptions,
@@ -137,6 +141,18 @@ export interface AIChatOptions {
      * - The keys represent different token modifier names, while the values are the numeric ratios associated with each modifier.
      */
     tokenModifierRatio: Record<string, number>;
+
+    /**
+     * Server-side tools the model may call.
+     *
+     * Omitted or disabled means chat requests are not offered tools.
+     */
+    tools?: {
+        enabled: boolean;
+        maxRounds: number;
+        registry: AIToolRegistry;
+        config: AIChatToolsConfig;
+    };
 }
 
 export interface AllowedAIChatModel {
@@ -291,6 +307,9 @@ export class AIController {
     private _policies: PolicyController;
     private _recordsStore: RecordsStore;
     private _financial: FinancialController | null;
+    private _toolRegistry: AIToolRegistry | null = null;
+    private _toolConfig: AIChatToolsConfig | null = null;
+    private _maxToolRounds = 5;
 
     constructor(configuration: AIConfiguration) {
         if (configuration.chat) {
@@ -309,6 +328,11 @@ export class AIController {
                 typeof options.allowedChatSubscriptionTiers === 'boolean'
                     ? options.allowedChatSubscriptionTiers
                     : new Set(options.allowedChatSubscriptionTiers);
+            if (options.tools?.enabled) {
+                this._toolRegistry = options.tools.registry;
+                this._toolConfig = options.tools.config;
+                this._maxToolRounds = options.tools.maxRounds;
+            }
         }
 
         if (configuration.generateSkybox) {
@@ -682,9 +706,50 @@ export class AIController {
                 chatOptions.stopWords = request.stopWords;
             }
 
-            const chatResult = await wrap(
-                async () => await chat.chat(chatOptions)
-            );
+            const selectedTools = this._definitionsForTools(request.tools);
+            if (selectedTools.length > 0) {
+                chatOptions.tools = selectedTools;
+            }
+
+            const abortController = new AbortController();
+            let tokenLimitReached = false;
+            let usedAdjustedTokens = 0;
+            const chatResult = await wrap(async () => {
+                const outcome = await runAIChatToolLoop({
+                    request: chatOptions,
+                    maxRounds: this._maxToolRounds,
+                    chat: (chatRequest) => chat.chat(chatRequest),
+                    executeTool: (call) =>
+                        this._executeToolCall(
+                            call,
+                            request.userId,
+                            abortController.signal
+                        ),
+                    onRound: async (usage) => {
+                        if (usage.totalTokens > 0) {
+                            const adjustedTokens = this._calculateTokenCost(
+                                usage.totalTokens,
+                                model
+                            );
+                            usedAdjustedTokens += adjustedTokens;
+                            await this._metrics.recordChatMetrics({
+                                userId: metricsRecordUserId,
+                                studioId: metricsRecordStudioId,
+                                createdAtMs: Date.now(),
+                                tokens: adjustedTokens,
+                            });
+                        }
+                        return this._withinChatTokenBudget(
+                            usedAdjustedTokens,
+                            allowedFeatures.ai.chat.maxTokensPerPeriod,
+                            allowedFeatures.ai.chat.maxTokensPerRequest,
+                            metrics.totalTokensInCurrentPeriod
+                        );
+                    },
+                });
+                tokenLimitReached = outcome.tokenLimitReached;
+                return outcome.response;
+            });
 
             if (isFailure(chatResult)) {
                 console.error(
@@ -710,20 +775,6 @@ export class AIController {
                 model
             );
 
-            if (chatResult.value.totalTokens > 0) {
-                const adjustedTotalTokens = this._calculateTokenCost(
-                    chatResult.value.totalTokens,
-                    model
-                );
-
-                await this._metrics.recordChatMetrics({
-                    userId: metricsRecordUserId,
-                    studioId: metricsRecordStudioId,
-                    createdAtMs: Date.now(),
-                    tokens: adjustedTotalTokens,
-                });
-            }
-
             const finalResult = await billing.next(
                 success({
                     cost,
@@ -732,6 +783,15 @@ export class AIController {
 
             if (isFailure(finalResult.value)) {
                 return genericResult(finalResult.value);
+            }
+
+            if (tokenLimitReached) {
+                return {
+                    success: false,
+                    errorCode: 'subscription_limit_reached',
+                    errorMessage:
+                        'The user has reached their limit for the current subscription period.',
+                };
             }
 
             const { choices } = chatResult.value;
@@ -1160,16 +1220,50 @@ export class AIController {
                 chatStreamOptions.stopWords = request.stopWords;
             }
 
-            const result = chat.chatStream(chatStreamOptions);
+            const selectedStreamTools = this._definitionsForTools(
+                request.tools
+            );
+            if (selectedStreamTools.length > 0) {
+                chatStreamOptions.tools = selectedStreamTools;
+            }
+
+            const streamAbortController = new AbortController();
+            const toolLoopState = { tokenLimitReached: false };
+            let usedAdjustedStreamTokens = 0;
+            const result = streamAIChatToolLoop({
+                request: chatStreamOptions,
+                maxRounds: this._maxToolRounds,
+                state: toolLoopState,
+                allowAnotherRound: () =>
+                    this._withinChatTokenBudget(
+                        usedAdjustedStreamTokens,
+                        allowedFeatures.ai.chat.maxTokensPerPeriod,
+                        allowedFeatures.ai.chat.maxTokensPerRequest,
+                        metrics.totalTokensInCurrentPeriod
+                    ),
+                chatStream: (chatRequest) => chat.chatStream(chatRequest),
+                executeTool: (call) =>
+                    this._executeToolCall(
+                        call,
+                        request.userId,
+                        streamAbortController.signal
+                    ),
+            });
 
             let totalTokens = 0;
             let totalInputTokens = 0;
             let totalOutputTokens = 0;
 
             for await (let chunk of result) {
-                totalTokens += chunk.totalTokens;
-                totalInputTokens += chunk.inputTokens;
-                totalOutputTokens += chunk.outputTokens;
+                totalTokens += chunk.totalTokens ?? 0;
+                totalInputTokens += chunk.inputTokens ?? 0;
+                totalOutputTokens += chunk.outputTokens ?? 0;
+                if ((chunk.totalTokens ?? 0) > 0) {
+                    usedAdjustedStreamTokens += this._calculateTokenCost(
+                        chunk.totalTokens,
+                        model
+                    );
+                }
                 if (chunk.totalTokens > 0) {
                     const adjustedTokens = this._calculateTokenCost(
                         chunk.totalTokens,
@@ -1212,6 +1306,15 @@ export class AIController {
 
             if (isFailure(finalResult.value)) {
                 return genericResult(finalResult.value);
+            }
+
+            if (toolLoopState.tokenLimitReached) {
+                return {
+                    success: false,
+                    errorCode: 'subscription_limit_reached',
+                    errorMessage:
+                        'The user has reached their limit for the current subscription period.',
+                };
             }
 
             return {
@@ -2715,6 +2818,73 @@ export class AIController {
     ): boolean {
         return allowedTiers === true || allowedTiers.has(tier);
     }
+
+    /**
+     * Tools to send for this request.
+     *
+     * The request can only use tools the server has enabled. Omitting `tools`,
+     * or setting it to false, offers nothing.
+     */
+    private _definitionsForTools(
+        requested: boolean | string[] | null | undefined
+    ): AIChatToolDefinition[] {
+        if (!this._toolRegistry || requested === false || requested == null) {
+            return [];
+        }
+        const available = this._toolRegistry.definitions();
+        if (requested === true) {
+            return available;
+        }
+        const wanted = new Set(requested);
+        return available.filter((tool) => wanted.has(tool.name));
+    }
+
+    private _executeToolCall(
+        call: AIFunctionCall,
+        userId: string,
+        abortSignal: AbortSignal
+    ) {
+        if (!this._toolRegistry || !this._toolConfig) {
+            return Promise.resolve({
+                status: 'error' as const,
+                content: JSON.stringify({
+                    error: `Unknown tool: ${call.name}`,
+                }),
+            });
+        }
+        return this._toolRegistry.execute(call.name, call.arguments, {
+            userId,
+            abortSignal,
+            config: this._toolConfig,
+        });
+    }
+
+    /**
+     * Reports whether another model round can be started.
+     *
+     * The current round has already been counted. A final answer is still
+     * returned when this is false; only another tool round is refused.
+     */
+    private _withinChatTokenBudget(
+        usedAdjustedTokens: number,
+        maxTokensPerPeriod: number | undefined,
+        maxTokensPerRequest: number | undefined,
+        tokensAlreadyInPeriod: number
+    ): boolean {
+        if (
+            typeof maxTokensPerPeriod === 'number' &&
+            tokensAlreadyInPeriod + usedAdjustedTokens >= maxTokensPerPeriod
+        ) {
+            return false;
+        }
+        if (
+            typeof maxTokensPerRequest === 'number' &&
+            usedAdjustedTokens >= maxTokensPerRequest
+        ) {
+            return false;
+        }
+        return true;
+    }
 }
 
 /**
@@ -2789,6 +2959,15 @@ export interface AIChatRequest {
      * Whether prompt caching should be enabled for providers that support it.
      */
     enableCaching?: boolean;
+
+    /**
+     * Server-side tools to offer for this request.
+     *
+     * - `true` offers every tool the server has enabled.
+     * - An array of names offers only those tools, still limited to tools the server has enabled.
+     * - `false`, `null`, or omitting this option means the model is not offered tools.
+     */
+    tools?: boolean | string[] | null;
 }
 
 export type AIChatResponse = AIChatSuccess | AIChatFailure;
