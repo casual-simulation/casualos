@@ -2362,6 +2362,177 @@ describe('serverConfigSchema', () => {
         });
     });
 
+    describe('bedrock', () => {
+        it('should parse region-only config that uses the default credential chain', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                },
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'us.anthropic.claude-sonnet-4-6',
+                        allowedModels: [
+                            'us.anthropic.claude-sonnet-4-6',
+                            'amazon.nova-lite-v1:0',
+                        ],
+                        allowedSubscriptionTiers: true,
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+            });
+            expect(result.data.ai.chat.provider).toBe('bedrock');
+            expect(result.data.ai.chat.allowedModels).toEqual([
+                'us.anthropic.claude-sonnet-4-6',
+                'amazon.nova-lite-v1:0',
+            ]);
+        });
+
+        it('should still accept an explicit provider on an allowed model', () => {
+            const result = serverConfigSchema.safeParse({
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'amazon.nova-lite-v1:0',
+                        allowedModels: [
+                            'amazon.nova-lite-v1:0',
+                            { model: 'us.amazon.nova-pro-v1:0' },
+                            { provider: 'openai', model: 'gpt-4o' },
+                        ],
+                        allowedSubscriptionTiers: true,
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.ai.chat.allowedModels).toEqual([
+                'amazon.nova-lite-v1:0',
+                { model: 'us.amazon.nova-pro-v1:0' },
+                { provider: 'openai', model: 'gpt-4o' },
+            ]);
+        });
+
+        it('should parse a Bedrock API key', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+                apiKey: 'bedrock-api-key',
+            });
+        });
+
+        it('should keep IAM keys when an API key is also set', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                    accessKeyId: 'AKIAEXAMPLE',
+                    secretAccessKey: 'secret',
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+                apiKey: 'bedrock-api-key',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
+            });
+        });
+
+        it('should parse explicit credentials and prompt caching', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'eu-west-1',
+                    accessKeyId: 'AKIAEXAMPLE',
+                    secretAccessKey: 'secret',
+                    sessionToken: 'token',
+                    endpoint: 'http://localhost:8080',
+                    promptCaching: true,
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'eu-west-1',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
+                sessionToken: 'token',
+                endpoint: 'http://localhost:8080',
+                promptCaching: true,
+            });
+        });
+
+        it('should reject a partial credential pair', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    accessKeyId: 'AKIAEXAMPLE',
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
+
+        it('should parse per-model unsupported inference parameters', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                    unsupportedInferenceParameters: {
+                        'us.amazon.ergo-1.0': ['temperature', 'topP'],
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(
+                result.data.bedrock.unsupportedInferenceParameters
+            ).toEqual({
+                'us.amazon.ergo-1.0': ['temperature', 'topP'],
+            });
+        });
+
+        it('should reject a session token without credentials', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    sessionToken: 'token',
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
+    });
+
     it('should be able to generate schema metadata', () => {
         const meta = getSchemaMetadata(serverConfigSchema);
         expect(meta).toBeTruthy();

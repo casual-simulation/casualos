@@ -17,7 +17,8 @@
  */
 import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import { cloneDeep, orderBy, sortBy } from 'es-toolkit/compat';
-import { type RegexRule } from './Utils';
+import { isActiveSubscription, type RegexRule } from './Utils';
+import { getDefaultSubscriptionPeriod } from './SubscriptionPeriod';
 import type {
     AddressType,
     AuthInvoice,
@@ -160,7 +161,6 @@ import {
     type ConfigurationStore,
 } from './ConfigurationStore';
 import type { SubscriptionConfiguration } from './SubscriptionConfiguration';
-import { DateTime } from 'luxon';
 import type {
     AddUpdatesResult,
     BranchRecord,
@@ -3765,27 +3765,17 @@ export class MemoryStore
 
     private async _getSubscriptionMetrics(filter: SubscriptionFilter) {
         const config = await this.getSubscriptionConfiguration();
-
-        let currentPeriodStart: number = null;
-        let currentPeriodEnd: number = null;
-
-        if (config?.defaultFeatures?.defaultPeriodLength) {
-            const now = DateTime.utc();
-            const periodStart = now.minus(
-                config.defaultFeatures.defaultPeriodLength
-            );
-
-            currentPeriodStart = periodStart.toMillis();
-            currentPeriodEnd = now.toMillis();
-        }
+        const period = getDefaultSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
 
         let metrics: SubscriptionMetrics = {
             ownerId: filter.ownerId,
             studioId: filter.studioId,
             subscriptionId: null,
             subscriptionStatus: null,
-            currentPeriodStartMs: currentPeriodStart,
-            currentPeriodEndMs: currentPeriodEnd,
+            currentPeriodStartMs: period.currentPeriodStartMs,
+            currentPeriodEndMs: period.currentPeriodEndMs,
             subscriptionType: filter.ownerId ? 'user' : 'studio',
             stripeAccountId: null,
             stripeAccountStatus: null,
@@ -3797,8 +3787,15 @@ export class MemoryStore
             if (user) {
                 metrics.subscriptionStatus = user.subscriptionStatus;
                 metrics.subscriptionId = user.subscriptionId;
-                metrics.currentPeriodEndMs = user.subscriptionPeriodEndMs;
-                metrics.currentPeriodStartMs = user.subscriptionPeriodStartMs;
+                if (
+                    isActiveSubscription(user.subscriptionStatus) &&
+                    typeof user.subscriptionPeriodStartMs === 'number' &&
+                    typeof user.subscriptionPeriodEndMs === 'number'
+                ) {
+                    metrics.currentPeriodEndMs = user.subscriptionPeriodEndMs;
+                    metrics.currentPeriodStartMs =
+                        user.subscriptionPeriodStartMs;
+                }
                 metrics.stripeAccountId = user.stripeAccountId;
                 metrics.stripeAccountStatus = user.stripeAccountStatus;
             }
@@ -3808,8 +3805,15 @@ export class MemoryStore
             if (studio) {
                 metrics.subscriptionId = studio.subscriptionId;
                 metrics.subscriptionStatus = studio.subscriptionStatus;
-                metrics.currentPeriodEndMs = studio.subscriptionPeriodEndMs;
-                metrics.currentPeriodStartMs = studio.subscriptionPeriodStartMs;
+                if (
+                    isActiveSubscription(studio.subscriptionStatus) &&
+                    typeof studio.subscriptionPeriodStartMs === 'number' &&
+                    typeof studio.subscriptionPeriodEndMs === 'number'
+                ) {
+                    metrics.currentPeriodEndMs = studio.subscriptionPeriodEndMs;
+                    metrics.currentPeriodStartMs =
+                        studio.subscriptionPeriodStartMs;
+                }
                 metrics.stripeAccountId = studio.stripeAccountId;
                 metrics.stripeAccountStatus = studio.stripeAccountStatus;
             }

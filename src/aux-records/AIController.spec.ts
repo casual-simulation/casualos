@@ -770,8 +770,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalTokensInCurrentPeriod: 123,
             });
         });
@@ -836,8 +836,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalTokensInCurrentPeriod: 246,
             });
         });
@@ -1093,6 +1093,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 75,
                 });
             });
@@ -1163,6 +1165,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 35,
                 });
             });
@@ -1217,6 +1221,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 100,
                 });
             });
@@ -3414,8 +3420,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalTokensInCurrentPeriod: 123,
             });
         });
@@ -3490,8 +3496,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalTokensInCurrentPeriod: 246,
             });
         });
@@ -3746,6 +3752,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 75,
                 });
             });
@@ -3826,6 +3834,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 35,
                 });
             });
@@ -3887,6 +3897,8 @@ describe('AIController', () => {
                     subscriptionStatus: 'active',
                     subscriptionId: 'sub1',
                     subscriptionType: 'user',
+                    currentPeriodStartMs: expect.any(Number),
+                    currentPeriodEndMs: expect.any(Number),
                     totalTokensInCurrentPeriod: 100,
                 });
             });
@@ -6033,8 +6045,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalSkyboxesInCurrentPeriod: 1,
             });
         });
@@ -7415,8 +7427,8 @@ describe('AIController', () => {
                 subscriptionStatus: null,
                 subscriptionId: null,
                 subscriptionType: 'user',
-                currentPeriodStartMs: null,
-                currentPeriodEndMs: null,
+                currentPeriodStartMs: expect.any(Number),
+                currentPeriodEndMs: expect.any(Number),
                 totalSquarePixelsInCurrentPeriod: 512,
             });
         });
