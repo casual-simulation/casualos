@@ -6,6 +6,35 @@
 
 ### :rocket: Features
 
+-   Added support for [AWS Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html) chat models to `ai.chat()` and `ai.stream.chat()`.
+
+    -   Uses the Bedrock Runtime Converse and ConverseStream APIs, so one integration works across Bedrock model families that support Converse (for example Claude, Nova, Llama, and Mistral).
+    -   Supports system messages, multi-turn history, base64 images (`png`, `jpeg`, `gif`, and `webp`), token usage, and function-call history. Function calls are mapped to Bedrock tool use. The native response is available on the `bedrock` property.
+    -   Credentials use the AWS SDK default provider chain (environment variables, the shared credentials file, or an IAM role) unless `accessKeyId` and `secretAccessKey` are set.
+    -   Prompt caching is off unless `bedrock.promptCaching` is `true`, because Bedrock rejects cache checkpoints on models that do not support them.
+    -   Configure it with `SERVER_CONFIG`:
+
+        ```json
+        {
+            "bedrock": {
+                "region": "us-east-1"
+            },
+            "ai": {
+                "chat": {
+                    "provider": "bedrock",
+                    "defaultModel": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                    "allowedModels": [
+                        {
+                            "provider": "bedrock",
+                            "model": "anthropic.claude-3-5-sonnet-20241022-v2:0"
+                        }
+                    ],
+                    "allowedSubscriptionTiers": true
+                }
+            }
+        }
+        ```
+
 -   Added support for "shared" permissions.
     -   Shared permissions are marker-based permissions that must be requested by one user and accepted
         by another user before they take effect. Once accepted, both users are granted the permission

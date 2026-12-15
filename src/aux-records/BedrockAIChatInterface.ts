@@ -1,0 +1,907 @@
+/* CasualOS is a set of web-based tools designed to facilitate the creation of real-time, multi-user, context-aware interactive experiences.
+ *
+ * Copyright (c) 2019-2025 Casual Simulation, Inc.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import type {
+    ContentBlock,
+    ConverseCommandInput,
+    ConverseCommandOutput,
+    ConverseStreamOutput,
+    ImageFormat,
+    InferenceConfiguration,
+    Message,
+    SystemContentBlock,
+    ToolConfiguration,
+    ToolUseBlock,
+} from '@aws-sdk/client-bedrock-runtime';
+import {
+    BedrockRuntimeClient,
+    ConverseCommand,
+    ConverseStreamCommand,
+} from '@aws-sdk/client-bedrock-runtime';
+import type { SpanOptions } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import type {
+    AIChatInterface,
+    AIChatInterfaceRequest,
+    AIChatInterfaceResponse,
+    AIChatInterfaceStreamResponse,
+    AIChatMessage,
+    AIFunctionCall,
+} from './AIChatInterface';
+import { traced } from './tracing/TracingDecorators';
+
+const TRACE_NAME = 'BedrockAIChatInterface';
+const SPAN_OPTIONS: SpanOptions = {
+    kind: SpanKind.CLIENT,
+    attributes: {
+        'peer.service': 'bedrock',
+        'service.name': 'bedrock',
+    },
+};
+
+/**
+ * Keys and values sent as Bedrock request metadata must match this pattern.
+ * @see https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html
+ */
+const REQUEST_METADATA_PATTERN = /^[A-Za-z0-9\s:_@$#=/+,\-.]{1,256}$/;
+
+const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+const STREAM_EXCEPTION_KEYS = [
+    'internalServerException',
+    'modelStreamErrorException',
+    'validationException',
+    'throttlingException',
+    'serviceUnavailableException',
+] as const;
+
+export interface BedrockAIChatOptions {
+    /**
+     * The AWS region that Bedrock Runtime requests are sent to.
+     * For example, "us-east-1".
+     */
+    region: string;
+
+    /**
+     * Optional AWS access key ID.
+     *
+     * When omitted, along with {@link secretAccessKey}, the AWS SDK default
+     * credential provider chain is used. That chain includes environment
+     * variables, the shared credentials file, and IAM roles.
+     */
+    accessKeyId?: string;
+
+    /**
+     * Optional AWS secret access key. Required when {@link accessKeyId} is set.
+     */
+    secretAccessKey?: string;
+
+    /**
+     * Optional session token for temporary credentials.
+     */
+    sessionToken?: string;
+
+    /**
+     * Optional Bedrock Runtime endpoint override.
+     * When omitted, the default endpoint for {@link region} is used.
+     */
+    endpoint?: string;
+
+    /**
+     * Whether to send a Bedrock prompt-cache checkpoint when a chat request
+     * has caching enabled.
+     *
+     * Defaults to false. Caching is off unless this is set, because Bedrock
+     * rejects cache checkpoints for models that do not support them, and chat
+     * requests enable caching by default.
+     */
+    promptCaching?: boolean;
+
+    /**
+     * The client used to call Bedrock. When omitted, a client is created from
+     * the options above.
+     */
+    client?: BedrockRuntimeClient;
+}
+
+/**
+ * Implements {@link AIChatInterface} using the AWS Bedrock Runtime Converse API.
+ *
+ * Converse and ConverseStream are used so the same request shape works across
+ * Bedrock model families that support the Converse API.
+ */
+export class BedrockAIChatInterface implements AIChatInterface {
+    private _client: BedrockRuntimeClient;
+    private _promptCaching: boolean;
+
+    constructor(options: BedrockAIChatOptions) {
+        if (!options.region || options.region.trim().length === 0) {
+            throw new Error(
+                'Bedrock region is required. Set bedrock.region in SERVER_CONFIG.'
+            );
+        }
+
+        const hasAccessKey = !!options.accessKeyId;
+        const hasSecret = !!options.secretAccessKey;
+        if (hasAccessKey !== hasSecret) {
+            throw new Error(
+                'Bedrock accessKeyId and secretAccessKey must be provided together. Omit both to use the AWS default credential provider chain.'
+            );
+        }
+        if (options.sessionToken && !hasAccessKey) {
+            throw new Error(
+                'Bedrock sessionToken requires accessKeyId and secretAccessKey.'
+            );
+        }
+
+        this._promptCaching = options.promptCaching ?? false;
+        this._client =
+            options.client ??
+            new BedrockRuntimeClient({
+                region: options.region.trim(),
+                ...(options.endpoint ? { endpoint: options.endpoint } : {}),
+                ...(hasAccessKey
+                    ? {
+                          credentials: {
+                              accessKeyId: options.accessKeyId,
+                              secretAccessKey: options.secretAccessKey,
+                              ...(options.sessionToken
+                                  ? { sessionToken: options.sessionToken }
+                                  : {}),
+                          },
+                      }
+                    : {}),
+            });
+    }
+
+    @traced(TRACE_NAME, SPAN_OPTIONS)
+    async chat(
+        request: AIChatInterfaceRequest
+    ): Promise<AIChatInterfaceResponse> {
+        try {
+            const built = buildConverseInput(
+                request,
+                this._promptCaching && request.enableCaching === true
+            );
+            if (built.success === false) {
+                return errorResponse(built.error);
+            }
+
+            const response = (await this._client.send(
+                new ConverseCommand(built.input)
+            )) as ConverseCommandOutput;
+
+            const message = response.output?.message;
+            if (!message) {
+                return {
+                    ...errorResponse('Bedrock returned no message.'),
+                    ...payloadField(response),
+                };
+            }
+
+            const usage = tokenUsage(response.usage);
+            console.log(
+                `[BedrockAIChatInterface] [${request.userId}] [chat]: Total tokens: ${usage.totalTokens}`
+            );
+
+            const payload = toSerializable(response);
+            return {
+                choices: [
+                    mapAssistantMessage(
+                        message.content,
+                        response.stopReason,
+                        payload
+                    ),
+                ],
+                totalTokens: usage.totalTokens,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                ...payloadField(response),
+            };
+        } catch (err) {
+            const message = readError(err);
+            if (message) {
+                return errorResponse(message);
+            }
+            throw err;
+        }
+    }
+
+    @traced(TRACE_NAME, SPAN_OPTIONS)
+    async *chatStream(
+        request: AIChatInterfaceRequest
+    ): AsyncIterable<AIChatInterfaceStreamResponse> {
+        try {
+            const built = buildConverseInput(
+                request,
+                this._promptCaching && request.enableCaching === true
+            );
+            if (built.success === false) {
+                yield streamError(built.error);
+                return;
+            }
+
+            const response = await this._client.send(
+                new ConverseStreamCommand(built.input)
+            );
+
+            if (!response.stream) {
+                yield streamError('Bedrock returned an empty stream.');
+                return;
+            }
+
+            const openTools = new Map<number, OpenToolUse>();
+
+            for await (const event of response.stream) {
+                const exception = streamExceptionMessage(event);
+                if (exception) {
+                    yield streamError(exception);
+                    return;
+                }
+
+                const toolStart = event.contentBlockStart?.start?.toolUse;
+                if (toolStart) {
+                    const index =
+                        event.contentBlockStart.contentBlockIndex ?? 0;
+                    openTools.set(index, {
+                        id: toolStart.toolUseId ?? '',
+                        name: toolStart.name ?? '',
+                        input: '',
+                    });
+                }
+
+                const delta = event.contentBlockDelta?.delta;
+                if (typeof delta?.text === 'string' && delta.text.length > 0) {
+                    yield {
+                        choices: [
+                            {
+                                role: 'assistant',
+                                content: delta.text,
+                                ...payloadField(event),
+                            },
+                        ],
+                        totalTokens: 0,
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        ...payloadField(event),
+                    };
+                } else if (delta?.toolUse?.input) {
+                    const index =
+                        event.contentBlockDelta.contentBlockIndex ?? 0;
+                    const tool = openTools.get(index);
+                    if (tool) {
+                        tool.input += delta.toolUse.input;
+                    }
+                }
+
+                if (event.contentBlockStop) {
+                    const index = event.contentBlockStop.contentBlockIndex ?? 0;
+                    const tool = openTools.get(index);
+                    if (tool) {
+                        openTools.delete(index);
+                        yield {
+                            choices: [
+                                {
+                                    role: 'assistant',
+                                    content: null,
+                                    functionCall: {
+                                        name: tool.name,
+                                        arguments: parseToolArguments(
+                                            tool.input
+                                        ),
+                                    },
+                                    ...payloadField(event),
+                                },
+                            ],
+                            totalTokens: 0,
+                            inputTokens: 0,
+                            outputTokens: 0,
+                            ...payloadField(event),
+                        };
+                    }
+                }
+
+                if (event.messageStop?.stopReason) {
+                    yield {
+                        choices: [
+                            {
+                                role: 'assistant',
+                                content: null,
+                                finishReason: event.messageStop.stopReason,
+                                ...payloadField(event),
+                            },
+                        ],
+                        totalTokens: 0,
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        ...payloadField(event),
+                    };
+                }
+
+                if (event.metadata?.usage) {
+                    const usage = tokenUsage(event.metadata.usage);
+                    console.log(
+                        `[BedrockAIChatInterface] [${request.userId}] [chatStream]: Total tokens: ${usage.totalTokens}`
+                    );
+                    yield {
+                        choices: [],
+                        totalTokens: usage.totalTokens,
+                        inputTokens: usage.inputTokens,
+                        outputTokens: usage.outputTokens,
+                        ...payloadField(event),
+                    };
+                }
+            }
+        } catch (err) {
+            const message = readError(err);
+            if (message) {
+                yield streamError(message);
+                return;
+            }
+            throw err;
+        }
+    }
+}
+
+interface OpenToolUse {
+    id: string;
+    name: string;
+    input: string;
+}
+
+interface PendingToolUse {
+    name: string;
+    id: string;
+}
+
+type BuildResult =
+    | { success: true; input: ConverseCommandInput }
+    | { success: false; error: string };
+
+function buildConverseInput(
+    request: AIChatInterfaceRequest,
+    usePromptCache: boolean
+): BuildResult {
+    const system: SystemContentBlock[] = [];
+    const messages: Message[] = [];
+    const pendingTools: PendingToolUse[] = [];
+    const toolNames: string[] = [];
+    let toolSequence = 0;
+
+    for (const message of request.messages) {
+        if (message.role === 'system') {
+            const mapped = mapSystemMessage(message);
+            if (mapped.success === false) {
+                return mapped;
+            }
+            system.push(...mapped.blocks);
+            continue;
+        }
+
+        if (message.role === 'function') {
+            const mapped = mapFunctionResult(message, pendingTools);
+            if (mapped.success === false) {
+                return mapped;
+            }
+            pushMessage(messages, 'user', mapped.blocks);
+            continue;
+        }
+
+        if (message.role === 'assistant') {
+            const mapped = mapAssistantInput(
+                message,
+                pendingTools,
+                toolNames,
+                () => `tooluse_${toolSequence++}`
+            );
+            if (mapped.success === false) {
+                return mapped;
+            }
+            pushMessage(messages, 'assistant', mapped.blocks);
+            continue;
+        }
+
+        const mapped = mapUserContent(message.content);
+        if (mapped.success === false) {
+            return mapped;
+        }
+        pushMessage(messages, 'user', mapped.blocks);
+    }
+
+    if (messages.length === 0 || messages[0].role !== 'user') {
+        return {
+            success: false,
+            error: 'When using AWS Bedrock, the conversation must include a user message and must start with one. System messages are sent separately.',
+        };
+    }
+
+    if (messages[messages.length - 1].role !== 'user') {
+        return {
+            success: false,
+            error: 'When using AWS Bedrock, the last message must be from the user.',
+        };
+    }
+
+    if (usePromptCache) {
+        if (system.length > 0) {
+            system.push({ cachePoint: { type: 'default' } });
+        } else {
+            messages[messages.length - 1].content.push({
+                cachePoint: { type: 'default' },
+            });
+        }
+    }
+
+    const input: ConverseCommandInput = {
+        modelId: request.model,
+        messages,
+    };
+
+    if (system.length > 0) {
+        input.system = system;
+    }
+
+    const inferenceConfig = inferenceConfigFor(request);
+    if (inferenceConfig) {
+        input.inferenceConfig = inferenceConfig;
+    }
+
+    const metadata = requestMetadataForUser(request.userId);
+    if (metadata) {
+        input.requestMetadata = metadata;
+    }
+
+    if (toolNames.length > 0) {
+        input.toolConfig = toolConfigFor(toolNames);
+    }
+
+    return { success: true, input };
+}
+
+function mapSystemMessage(
+    message: AIChatMessage
+):
+    | { success: true; blocks: SystemContentBlock[] }
+    | { success: false; error: string } {
+    if (typeof message.content !== 'string') {
+        for (const part of message.content) {
+            if (!('text' in part)) {
+                return {
+                    success: false,
+                    error: 'Only text is supported in system messages for AWS Bedrock.',
+                };
+            }
+        }
+    }
+
+    const blocks: SystemContentBlock[] = [];
+    if (typeof message.content === 'string') {
+        if (message.content.length > 0) {
+            blocks.push({ text: message.content });
+        }
+    } else {
+        for (const part of message.content) {
+            if ('text' in part && part.text.length > 0) {
+                blocks.push({ text: part.text });
+            }
+        }
+    }
+
+    return { success: true, blocks };
+}
+
+function mapAssistantInput(
+    message: AIChatMessage,
+    pendingTools: PendingToolUse[],
+    toolNames: string[],
+    nextToolId: () => string
+):
+    | { success: true; blocks: ContentBlock[] }
+    | { success: false; error: string } {
+    const mapped = mapUserContent(message.content);
+    if (mapped.success === false) {
+        return mapped;
+    }
+
+    const blocks = mapped.blocks.filter((block) => !('image' in block));
+    if (blocks.length !== mapped.blocks.length) {
+        return {
+            success: false,
+            error: 'Images are only supported on user messages for AWS Bedrock.',
+        };
+    }
+
+    if (message.functionCall) {
+        const name = message.functionCall.name;
+        if (!TOOL_NAME_PATTERN.test(name)) {
+            return {
+                success: false,
+                error: `Function name "${name}" cannot be used with AWS Bedrock. Tool names must be 1-64 characters and contain only letters, numbers, underscores, and hyphens.`,
+            };
+        }
+        const id = nextToolId();
+        pendingTools.push({ name, id });
+        if (!toolNames.includes(name)) {
+            toolNames.push(name);
+        }
+        blocks.push({
+            toolUse: {
+                toolUseId: id,
+                name,
+                input: toolInput(message.functionCall.arguments),
+            },
+        });
+    }
+
+    return { success: true, blocks };
+}
+
+function mapFunctionResult(
+    message: AIChatMessage,
+    pendingTools: PendingToolUse[]
+):
+    | { success: true; blocks: ContentBlock[] }
+    | { success: false; error: string } {
+    const name = message.author;
+    const index = pendingTools.findIndex((tool) => !name || tool.name === name);
+    if (index < 0) {
+        return {
+            success: false,
+            error: name
+                ? `Function result for "${name}" does not match a previous function call.`
+                : 'Function result does not match a previous function call.',
+        };
+    }
+
+    const tool = pendingTools.splice(index, 1)[0];
+    const mapped = mapUserContent(message.content);
+    if (mapped.success === false) {
+        return mapped;
+    }
+
+    const content = mapped.blocks.filter(
+        (block): block is { text: string } | { image: ContentBlock['image'] } =>
+            'text' in block || 'image' in block
+    );
+
+    return {
+        success: true,
+        blocks: [
+            {
+                toolResult: {
+                    toolUseId: tool.id,
+                    content: content.length > 0 ? content : [{ text: '' }],
+                    status: 'success',
+                },
+            },
+        ],
+    };
+}
+
+function mapUserContent(
+    content: AIChatMessage['content']
+):
+    | { success: true; blocks: ContentBlock[] }
+    | { success: false; error: string } {
+    if (typeof content === 'string') {
+        return {
+            success: true,
+            blocks: content.length > 0 ? [{ text: content }] : [],
+        };
+    }
+
+    const blocks: ContentBlock[] = [];
+    for (const part of content) {
+        if ('text' in part) {
+            if (part.text.length > 0) {
+                blocks.push({ text: part.text });
+            }
+            continue;
+        }
+
+        if ('base64' in part) {
+            const format = imageFormatForMimeType(part.mimeType);
+            if (!format) {
+                return {
+                    success: false,
+                    error: `Image MIME type "${part.mimeType}" is not supported for AWS Bedrock. Supported types are image/png, image/jpeg, image/gif, and image/webp.`,
+                };
+            }
+            blocks.push({
+                image: {
+                    format,
+                    source: {
+                        bytes: decodeBase64(part.base64),
+                    },
+                },
+            });
+            continue;
+        }
+
+        return {
+            success: false,
+            error: 'URL content is not supported for AWS Bedrock models.',
+        };
+    }
+
+    return { success: true, blocks };
+}
+
+function pushMessage(
+    messages: Message[],
+    role: 'user' | 'assistant',
+    blocks: ContentBlock[]
+): void {
+    if (blocks.length === 0) {
+        return;
+    }
+
+    const last = messages[messages.length - 1];
+    if (last && last.role === role) {
+        last.content.push(...blocks);
+        return;
+    }
+
+    messages.push({
+        role,
+        content: blocks,
+    });
+}
+
+function inferenceConfigFor(
+    request: AIChatInterfaceRequest
+): InferenceConfiguration | undefined {
+    const config: InferenceConfiguration = {};
+    if (typeof request.maxTokens === 'number') {
+        config.maxTokens = request.maxTokens;
+    }
+    if (typeof request.temperature === 'number') {
+        config.temperature = request.temperature;
+    }
+    if (typeof request.topP === 'number') {
+        config.topP = request.topP;
+    }
+    if (request.stopWords && request.stopWords.length > 0) {
+        config.stopSequences = request.stopWords;
+    }
+    return Object.keys(config).length > 0 ? config : undefined;
+}
+
+function requestMetadataForUser(
+    userId: string
+): Record<string, string> | undefined {
+    if (!userId || !REQUEST_METADATA_PATTERN.test(userId)) {
+        return undefined;
+    }
+    return { userId };
+}
+
+function toolConfigFor(names: string[]): ToolConfiguration {
+    return {
+        tools: names.map((name) => ({
+            toolSpec: {
+                name,
+                description: `Function ${name}`,
+                inputSchema: {
+                    json: {
+                        type: 'object',
+                        additionalProperties: true,
+                    },
+                },
+            },
+        })),
+    };
+}
+
+function toolInput(value: unknown): NonNullable<ToolUseBlock['input']> {
+    if (typeof value === 'string') {
+        try {
+            const parsed = JSON.parse(value);
+            if (isJsonObject(parsed)) {
+                return asDocument(parsed);
+            }
+        } catch {
+            // The arguments were not JSON. Send them as a single field.
+        }
+        return asDocument({ input: value });
+    }
+    if (isJsonObject(value)) {
+        return asDocument(value);
+    }
+    if (value === undefined || value === null) {
+        return asDocument({});
+    }
+    return asDocument({ input: value });
+}
+
+function asDocument(
+    value: Record<string, unknown>
+): NonNullable<ToolUseBlock['input']> {
+    return value as NonNullable<ToolUseBlock['input']>;
+}
+
+function parseToolArguments(input: string): AIFunctionCall['arguments'] {
+    if (!input) {
+        return {};
+    }
+    try {
+        const parsed = JSON.parse(input);
+        if (isJsonObject(parsed)) {
+            return parsed;
+        }
+        return { input: parsed };
+    } catch {
+        return { input };
+    }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function imageFormatForMimeType(mimeType: string): ImageFormat | null {
+    const mime = mimeType.toLowerCase().split(';')[0].trim();
+    switch (mime) {
+        case 'image/png':
+            return 'png';
+        case 'image/jpeg':
+        case 'image/jpg':
+            return 'jpeg';
+        case 'image/gif':
+            return 'gif';
+        case 'image/webp':
+            return 'webp';
+        default:
+            return null;
+    }
+}
+
+function decodeBase64(value: string): Uint8Array {
+    return new Uint8Array(Buffer.from(value.replace(/\s/g, ''), 'base64'));
+}
+
+function tokenUsage(
+    usage:
+        | {
+              inputTokens?: number;
+              outputTokens?: number;
+              totalTokens?: number;
+          }
+        | null
+        | undefined
+): {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+} {
+    const inputTokens = usage?.inputTokens ?? 0;
+    const outputTokens = usage?.outputTokens ?? 0;
+    return {
+        inputTokens,
+        outputTokens,
+        totalTokens: usage?.totalTokens ?? inputTokens + outputTokens,
+    };
+}
+
+function mapAssistantMessage(
+    content: ContentBlock[] | undefined,
+    stopReason: string | undefined,
+    payload: unknown
+): AIChatMessage {
+    const texts: string[] = [];
+    let functionCall: AIFunctionCall | undefined;
+
+    for (const block of content ?? []) {
+        if ('text' in block && typeof block.text === 'string') {
+            texts.push(block.text);
+        }
+        if ('toolUse' in block && block.toolUse && !functionCall) {
+            functionCall = {
+                name: block.toolUse.name ?? '',
+                arguments: isJsonObject(block.toolUse.input)
+                    ? block.toolUse.input
+                    : block.toolUse.input === undefined
+                    ? {}
+                    : { input: block.toolUse.input as never },
+            };
+        }
+    }
+
+    const choice: AIChatMessage = {
+        role: 'assistant',
+        content:
+            texts.length === 0
+                ? ''
+                : texts.length === 1
+                ? texts[0]
+                : texts.map((text) => ({ text })),
+        ...(stopReason ? { finishReason: stopReason } : {}),
+        ...(functionCall ? { functionCall } : {}),
+        ...(payload !== undefined ? { bedrock: payload } : {}),
+    };
+    return choice;
+}
+
+function errorResponse(message: string): AIChatInterfaceResponse {
+    return {
+        choices: [
+            {
+                role: 'system',
+                content: `Error: ${message}`,
+            },
+        ],
+        totalTokens: 0,
+    };
+}
+
+function streamError(message: string): AIChatInterfaceStreamResponse {
+    return {
+        choices: [
+            {
+                role: 'system',
+                content: `Error: ${message}`,
+            },
+        ],
+        totalTokens: 0,
+    };
+}
+
+function payloadField(value: unknown): { bedrock?: unknown } {
+    const payload = toSerializable(value);
+    return payload === undefined ? {} : { bedrock: payload };
+}
+
+function toSerializable(value: unknown): unknown {
+    try {
+        return JSON.parse(
+            JSON.stringify(value, (_key, nested) => {
+                if (nested instanceof Uint8Array) {
+                    return Buffer.from(nested).toString('base64');
+                }
+                return nested;
+            })
+        );
+    } catch {
+        return undefined;
+    }
+}
+
+function streamExceptionMessage(event: ConverseStreamOutput): string | null {
+    for (const key of STREAM_EXCEPTION_KEYS) {
+        const exception = event[key];
+        if (exception && typeof exception.message === 'string') {
+            return exception.message;
+        }
+    }
+    return null;
+}
+
+function readError(err: unknown): string | null {
+    const span = trace.getActiveSpan();
+    span?.setStatus({ code: SpanStatusCode.ERROR });
+
+    if (err instanceof Error) {
+        span?.recordException(err);
+        console.error(
+            '[BedrockAIChatInterface] Error occurred while generating content.',
+            err
+        );
+        return err.message;
+    }
+
+    return null;
+}

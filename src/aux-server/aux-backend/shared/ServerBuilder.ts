@@ -82,6 +82,7 @@ import {
     GoogleAIChatInterface,
     LoomController,
     AnthropicAIChatInterface,
+    BedrockAIChatInterface,
     WebhookRecordsController,
     ProxyController,
     cleanupObject,
@@ -417,6 +418,7 @@ export class ServerBuilder implements SubscriptionLike {
     private _customChatInterfaces: AIChatProviders = null;
     private _googleAIChatInterface: AIChatInterface = null;
     private _anthropicAIChatInterface: AnthropicAIChatInterface = null;
+    private _bedrockAIChatInterface: BedrockAIChatInterface = null;
     private _aiConfiguration: AIConfiguration = null;
     private _aiController: AIController;
 
@@ -1729,6 +1731,7 @@ export class ServerBuilder implements SubscriptionLike {
             | 'stabilityai'
             | 'googleai'
             | 'anthropicai'
+            | 'bedrock'
             | 'humeai'
             | 'sloydai'
         > = this._options
@@ -1759,6 +1762,19 @@ export class ServerBuilder implements SubscriptionLike {
             console.log('[ServerBuilder] Using Anthropic AI Chat.');
             this._anthropicAIChatInterface = new AnthropicAIChatInterface({
                 apiKey: options.anthropicai.apiKey,
+            });
+            hasChatInterface = true;
+        }
+
+        if (options.bedrock) {
+            console.log('[ServerBuilder] Using AWS Bedrock Chat.');
+            this._bedrockAIChatInterface = new BedrockAIChatInterface({
+                region: options.bedrock.region,
+                accessKeyId: options.bedrock.accessKeyId,
+                secretAccessKey: options.bedrock.secretAccessKey,
+                sessionToken: options.bedrock.sessionToken,
+                endpoint: options.bedrock.endpoint,
+                promptCaching: options.bedrock.promptCaching,
             });
             hasChatInterface = true;
         }
@@ -1860,6 +1876,7 @@ export class ServerBuilder implements SubscriptionLike {
                 openai: this._openAIChatInterface,
                 google: this._googleAIChatInterface,
                 anthropic: this._anthropicAIChatInterface,
+                bedrock: this._bedrockAIChatInterface,
             });
 
             if (Object.keys(interfaces).length > 0) {

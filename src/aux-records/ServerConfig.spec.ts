@@ -2362,6 +2362,92 @@ describe('serverConfigSchema', () => {
         });
     });
 
+    describe('bedrock', () => {
+        it('should parse region-only config that uses the default credential chain', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                },
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel:
+                            'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                        allowedModels: [
+                            'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                            {
+                                provider: 'bedrock',
+                                model: 'us.amazon.nova-lite-v1:0',
+                            },
+                        ],
+                        allowedSubscriptionTiers: true,
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+            });
+            expect(result.data.ai.chat.provider).toBe('bedrock');
+            expect(result.data.ai.chat.allowedModels[1]).toEqual({
+                provider: 'bedrock',
+                model: 'us.amazon.nova-lite-v1:0',
+            });
+        });
+
+        it('should parse explicit credentials and prompt caching', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'eu-west-1',
+                    accessKeyId: 'AKIAEXAMPLE',
+                    secretAccessKey: 'secret',
+                    sessionToken: 'token',
+                    endpoint: 'http://localhost:8080',
+                    promptCaching: true,
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'eu-west-1',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
+                sessionToken: 'token',
+                endpoint: 'http://localhost:8080',
+                promptCaching: true,
+            });
+        });
+
+        it('should reject a partial credential pair', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    accessKeyId: 'AKIAEXAMPLE',
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
+
+        it('should reject a session token without credentials', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    sessionToken: 'token',
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
+    });
+
     it('should be able to generate schema metadata', () => {
         const meta = getSchemaMetadata(serverConfigSchema);
         expect(meta).toBeTruthy();

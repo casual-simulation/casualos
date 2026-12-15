@@ -478,7 +478,7 @@ whisper(thisBot, "initialize");
 
 ### `ai.chat(options)`
 
-Sends a message to an AI assistant and receives a response. Supports various AI providers.
+Sends a message to an AI assistant and receives a response. The server chooses the provider from its configuration. Built-in providers are OpenAI, Google Gemini, Anthropic, and AWS Bedrock.
 
 **Basic usage**:
 ```javascript

@@ -67,6 +67,7 @@ export * from './OpenAIImageInterface';
 export * from './StabilityAIImageInterface';
 export * from './GoogleAIChatInterface';
 export * from './AnthropicAIChatInterface';
+export * from './BedrockAIChatInterface';
 export * from './AIOpenAIRealtimeInterface';
 
 export * from './ConfigurationStore';

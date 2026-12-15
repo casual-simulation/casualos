@@ -1,0 +1,731 @@
+/* CasualOS is a set of web-based tools designed to facilitate the creation of real-time, multi-user, context-aware interactive experiences.
+ *
+ * Copyright (c) 2019-2025 Casual Simulation, Inc.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import {
+    BedrockRuntimeClient,
+    ConverseCommand,
+    ConverseStreamCommand,
+} from '@aws-sdk/client-bedrock-runtime';
+import { BedrockAIChatInterface } from './BedrockAIChatInterface';
+import type {
+    AIChatInterfaceRequest,
+    AIChatInterfaceStreamResponse,
+} from './AIChatInterface';
+
+jest.mock('@aws-sdk/client-bedrock-runtime', () => {
+    const send = jest.fn();
+    const client = jest.fn().mockImplementation(() => ({ send }));
+    (client as unknown as { send: jest.Mock }).send = send;
+    return {
+        BedrockRuntimeClient: client,
+        ConverseCommand: jest.fn().mockImplementation((input: unknown) => ({
+            input,
+        })),
+        ConverseStreamCommand: jest
+            .fn()
+            .mockImplementation((input: unknown) => ({
+                input,
+            })),
+    };
+});
+
+const sendMock = (BedrockRuntimeClient as unknown as { send: jest.Mock }).send;
+const ClientMock = BedrockRuntimeClient as unknown as jest.Mock;
+const ConverseCommandMock = ConverseCommand as unknown as jest.Mock;
+const ConverseStreamCommandMock = ConverseStreamCommand as unknown as jest.Mock;
+
+const MODEL = 'anthropic.claude-3-5-sonnet-20241022-v2:0';
+
+describe('BedrockAIChatInterface', () => {
+    let errorSpy: jest.SpyInstance;
+    let logSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {
+            // Keep test output focused on assertion failures.
+        });
+        logSpy = jest.spyOn(console, 'log').mockImplementation(() => {
+            // Token logs are covered by the returned usage.
+        });
+        sendMock.mockReset();
+        ClientMock.mockClear();
+        ConverseCommandMock.mockClear();
+        ConverseStreamCommandMock.mockClear();
+    });
+
+    afterEach(() => {
+        errorSpy.mockRestore();
+        logSpy.mockRestore();
+    });
+
+    describe('constructor', () => {
+        it('uses the default credential provider chain when no keys are set', () => {
+            new BedrockAIChatInterface({
+                region: 'us-west-2',
+            });
+
+            expect(ClientMock).toHaveBeenCalledWith({
+                region: 'us-west-2',
+            });
+        });
+
+        it('passes explicit credentials, a session token, and an endpoint', () => {
+            new BedrockAIChatInterface({
+                region: 'eu-west-1',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
+                sessionToken: 'token',
+                endpoint: 'http://localhost:8080',
+            });
+
+            expect(ClientMock).toHaveBeenCalledWith({
+                region: 'eu-west-1',
+                endpoint: 'http://localhost:8080',
+                credentials: {
+                    accessKeyId: 'AKIAEXAMPLE',
+                    secretAccessKey: 'secret',
+                    sessionToken: 'token',
+                },
+            });
+        });
+
+        it('rejects a partial credential pair', () => {
+            expect(
+                () =>
+                    new BedrockAIChatInterface({
+                        region: 'us-east-1',
+                        accessKeyId: 'AKIAEXAMPLE',
+                    })
+            ).toThrow(/secretAccessKey/);
+            expect(ClientMock).not.toHaveBeenCalled();
+        });
+
+        it('rejects a session token without credentials', () => {
+            expect(
+                () =>
+                    new BedrockAIChatInterface({
+                        region: 'us-east-1',
+                        sessionToken: 'token',
+                    })
+            ).toThrow(/sessionToken/);
+            expect(ClientMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('chat()', () => {
+        const chatInterface = new BedrockAIChatInterface({
+            region: 'us-east-1',
+            client: { send: sendMock } as unknown as BedrockRuntimeClient,
+        });
+
+        it('sends system messages, multi-turn history, and sampling options', async () => {
+            sendMock.mockResolvedValueOnce({
+                output: {
+                    message: {
+                        role: 'assistant',
+                        content: [{ text: 'Hi there' }],
+                    },
+                },
+                stopReason: 'end_turn',
+                usage: {
+                    inputTokens: 11,
+                    outputTokens: 4,
+                    totalTokens: 15,
+                },
+            });
+
+            const result = await chatInterface.chat(
+                request({
+                    temperature: 0,
+                    topP: 0.9,
+                    maxTokens: 128,
+                    stopWords: ['END'],
+                    messages: [
+                        { role: 'system', content: 'You are helpful.' },
+                        { role: 'user', content: 'Hello' },
+                        { role: 'user', content: 'Again' },
+                        { role: 'assistant', content: 'Previous reply' },
+                        { role: 'user', content: 'Continue' },
+                    ],
+                })
+            );
+
+            expect(converseInput()).toEqual({
+                modelId: MODEL,
+                system: [{ text: 'You are helpful.' }],
+                messages: [
+                    {
+                        role: 'user',
+                        content: [{ text: 'Hello' }, { text: 'Again' }],
+                    },
+                    {
+                        role: 'assistant',
+                        content: [{ text: 'Previous reply' }],
+                    },
+                    {
+                        role: 'user',
+                        content: [{ text: 'Continue' }],
+                    },
+                ],
+                inferenceConfig: {
+                    maxTokens: 128,
+                    temperature: 0,
+                    topP: 0.9,
+                    stopSequences: ['END'],
+                },
+                requestMetadata: {
+                    userId: 'user-1',
+                },
+            });
+            expect(result).toMatchObject({
+                choices: [
+                    {
+                        role: 'assistant',
+                        content: 'Hi there',
+                        finishReason: 'end_turn',
+                    },
+                ],
+                totalTokens: 15,
+                inputTokens: 11,
+                outputTokens: 4,
+            });
+            expect(result.bedrock).toMatchObject({
+                stopReason: 'end_turn',
+                usage: { totalTokens: 15 },
+            });
+            expect(result.choices[0].bedrock).toMatchObject({
+                stopReason: 'end_turn',
+            });
+        });
+
+        it('omits request metadata when the user id is not safe to send', async () => {
+            sendMock.mockResolvedValueOnce(textResponse('Ok'));
+
+            await chatInterface.chat(
+                request({
+                    userId: 'bad*id',
+                })
+            );
+
+            expect(converseInput().requestMetadata).toBeUndefined();
+        });
+
+        it('sends base64 images and reports token usage', async () => {
+            sendMock.mockResolvedValueOnce(textResponse('A red square'));
+
+            await chatInterface.chat(
+                request({
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                {
+                                    base64: Buffer.from('hello').toString(
+                                        'base64'
+                                    ),
+                                    mimeType: 'image/jpeg',
+                                },
+                                { text: 'Describe this' },
+                            ],
+                        },
+                    ],
+                })
+            );
+
+            expect(converseInput().messages).toEqual([
+                {
+                    role: 'user',
+                    content: [
+                        {
+                            image: {
+                                format: 'jpeg',
+                                source: {
+                                    bytes: new Uint8Array(Buffer.from('hello')),
+                                },
+                            },
+                        },
+                        { text: 'Describe this' },
+                    ],
+                },
+            ]);
+        });
+
+        it('returns an error choice for URL images without calling Bedrock', async () => {
+            const result = await chatInterface.chat(
+                request({
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [{ url: 'https://example.com/cat.png' }],
+                        },
+                    ],
+                })
+            );
+
+            expect(sendMock).not.toHaveBeenCalled();
+            expect(result).toEqual({
+                choices: [
+                    {
+                        role: 'system',
+                        content:
+                            'Error: URL content is not supported for AWS Bedrock models.',
+                    },
+                ],
+                totalTokens: 0,
+            });
+        });
+
+        it('returns an error choice for unsupported image types', async () => {
+            const result = await chatInterface.chat(
+                request({
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [
+                                {
+                                    base64: 'aGVsbG8=',
+                                    mimeType: 'image/bmp',
+                                },
+                            ],
+                        },
+                    ],
+                })
+            );
+
+            expect(sendMock).not.toHaveBeenCalled();
+            expect(result.choices[0].content).toContain('image/bmp');
+            expect(result.totalTokens).toBe(0);
+        });
+
+        it('maps function-call history to tool use and tool-use responses back', async () => {
+            sendMock.mockResolvedValueOnce({
+                output: {
+                    message: {
+                        role: 'assistant',
+                        content: [
+                            { text: 'It is sunny.' },
+                            {
+                                toolUse: {
+                                    toolUseId: 'model-tool',
+                                    name: 'get_weather',
+                                    input: { city: 'Paris' },
+                                },
+                            },
+                        ],
+                    },
+                },
+                stopReason: 'tool_use',
+                usage: {
+                    inputTokens: 8,
+                    outputTokens: 6,
+                    totalTokens: 14,
+                },
+            });
+
+            const result = await chatInterface.chat(
+                request({
+                    messages: [
+                        { role: 'user', content: 'What is the weather?' },
+                        {
+                            role: 'assistant',
+                            content: '',
+                            functionCall: {
+                                name: 'get_weather',
+                                arguments: { city: 'Paris' },
+                            },
+                        },
+                        {
+                            role: 'function',
+                            author: 'get_weather',
+                            content: 'sunny',
+                        },
+                    ],
+                })
+            );
+
+            expect(converseInput().messages).toEqual([
+                {
+                    role: 'user',
+                    content: [{ text: 'What is the weather?' }],
+                },
+                {
+                    role: 'assistant',
+                    content: [
+                        {
+                            toolUse: {
+                                toolUseId: 'tooluse_0',
+                                name: 'get_weather',
+                                input: { city: 'Paris' },
+                            },
+                        },
+                    ],
+                },
+                {
+                    role: 'user',
+                    content: [
+                        {
+                            toolResult: {
+                                toolUseId: 'tooluse_0',
+                                content: [{ text: 'sunny' }],
+                                status: 'success',
+                            },
+                        },
+                    ],
+                },
+            ]);
+            expect(converseInput().toolConfig).toEqual({
+                tools: [
+                    {
+                        toolSpec: {
+                            name: 'get_weather',
+                            description: 'Function get_weather',
+                            inputSchema: {
+                                json: {
+                                    type: 'object',
+                                    additionalProperties: true,
+                                },
+                            },
+                        },
+                    },
+                ],
+            });
+            expect(result.choices[0]).toMatchObject({
+                role: 'assistant',
+                content: 'It is sunny.',
+                finishReason: 'tool_use',
+                functionCall: {
+                    name: 'get_weather',
+                    arguments: { city: 'Paris' },
+                },
+            });
+        });
+
+        it('returns an error choice when the SDK call fails', async () => {
+            sendMock.mockRejectedValueOnce(new Error('Access denied'));
+
+            const result = await chatInterface.chat(request());
+
+            expect(result).toEqual({
+                choices: [
+                    {
+                        role: 'system',
+                        content: 'Error: Access denied',
+                    },
+                ],
+                totalTokens: 0,
+            });
+        });
+
+        it('requires the conversation to start and end with a user message', async () => {
+            const startsWithAssistant = await chatInterface.chat(
+                request({
+                    messages: [
+                        { role: 'assistant', content: 'I started' },
+                        { role: 'user', content: 'Hello' },
+                    ],
+                })
+            );
+
+            expect(sendMock).not.toHaveBeenCalled();
+            expect(startsWithAssistant.choices[0].content).toContain(
+                'must start with one'
+            );
+
+            const endsWithAssistant = await chatInterface.chat(
+                request({
+                    messages: [
+                        { role: 'user', content: 'Hello' },
+                        { role: 'assistant', content: 'I ended' },
+                    ],
+                })
+            );
+
+            expect(sendMock).not.toHaveBeenCalled();
+            expect(endsWithAssistant.choices[0].content).toContain(
+                'last message must be from the user'
+            );
+        });
+
+        it('adds a prompt-cache checkpoint only when caching is enabled', async () => {
+            const caching = new BedrockAIChatInterface({
+                region: 'us-east-1',
+                promptCaching: true,
+                client: { send: sendMock } as unknown as BedrockRuntimeClient,
+            });
+            sendMock.mockResolvedValue(textResponse('Ok'));
+
+            await caching.chat(
+                request({
+                    enableCaching: true,
+                    messages: [
+                        { role: 'system', content: 'Stay brief.' },
+                        { role: 'user', content: 'Hello' },
+                    ],
+                })
+            );
+
+            expect(converseInput().system).toEqual([
+                { text: 'Stay brief.' },
+                { cachePoint: { type: 'default' } },
+            ]);
+
+            ConverseCommandMock.mockClear();
+            await caching.chat(
+                request({
+                    enableCaching: false,
+                    messages: [
+                        { role: 'system', content: 'Stay brief.' },
+                        { role: 'user', content: 'Hello' },
+                    ],
+                })
+            );
+            expect(converseInput().system).toEqual([{ text: 'Stay brief.' }]);
+
+            ConverseCommandMock.mockClear();
+            await chatInterface.chat(
+                request({
+                    enableCaching: true,
+                    messages: [
+                        { role: 'system', content: 'Stay brief.' },
+                        { role: 'user', content: 'Hello' },
+                    ],
+                })
+            );
+            expect(converseInput().system).toEqual([{ text: 'Stay brief.' }]);
+        });
+    });
+
+    describe('chatStream()', () => {
+        const chatInterface = new BedrockAIChatInterface({
+            region: 'us-east-1',
+            client: { send: sendMock } as unknown as BedrockRuntimeClient,
+        });
+
+        it('yields text deltas and reports usage once', async () => {
+            sendMock.mockResolvedValueOnce({
+                stream: (async function* () {
+                    yield {
+                        contentBlockDelta: {
+                            delta: { text: 'Hel' },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                    yield {
+                        contentBlockDelta: {
+                            delta: { text: 'lo' },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                    yield { messageStop: { stopReason: 'end_turn' } };
+                    yield {
+                        metadata: {
+                            usage: {
+                                inputTokens: 3,
+                                outputTokens: 2,
+                                totalTokens: 5,
+                            },
+                        },
+                    };
+                })(),
+            });
+
+            const chunks: AIChatInterfaceStreamResponse[] = [];
+            for await (const chunk of chatInterface.chatStream(request())) {
+                chunks.push(chunk);
+            }
+
+            expect(ConverseStreamCommandMock).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    modelId: MODEL,
+                    messages: [
+                        {
+                            role: 'user',
+                            content: [{ text: 'Hello' }],
+                        },
+                    ],
+                })
+            );
+            expect(chunks.map((chunk) => chunk.choices)).toEqual([
+                [
+                    {
+                        role: 'assistant',
+                        content: 'Hel',
+                        bedrock: expect.any(Object),
+                    },
+                ],
+                [
+                    {
+                        role: 'assistant',
+                        content: 'lo',
+                        bedrock: expect.any(Object),
+                    },
+                ],
+                [
+                    {
+                        role: 'assistant',
+                        content: null,
+                        finishReason: 'end_turn',
+                        bedrock: expect.any(Object),
+                    },
+                ],
+                [],
+            ]);
+            expect(
+                chunks.reduce((sum, chunk) => sum + chunk.totalTokens, 0)
+            ).toBe(5);
+            expect(chunks[chunks.length - 1]).toMatchObject({
+                totalTokens: 5,
+                inputTokens: 3,
+                outputTokens: 2,
+            });
+        });
+
+        it('yields a function call when the model streams a tool use', async () => {
+            sendMock.mockResolvedValueOnce({
+                stream: (async function* () {
+                    yield {
+                        contentBlockStart: {
+                            start: {
+                                toolUse: {
+                                    toolUseId: 'abc',
+                                    name: 'get_weather',
+                                },
+                            },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                    yield {
+                        contentBlockDelta: {
+                            delta: { toolUse: { input: '{"city":' } },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                    yield {
+                        contentBlockDelta: {
+                            delta: { toolUse: { input: '"Paris"}' } },
+                            contentBlockIndex: 0,
+                        },
+                    };
+                    yield { contentBlockStop: { contentBlockIndex: 0 } };
+                    yield { messageStop: { stopReason: 'tool_use' } };
+                    yield {
+                        metadata: {
+                            usage: {
+                                inputTokens: 4,
+                                outputTokens: 6,
+                                totalTokens: 10,
+                            },
+                        },
+                    };
+                })(),
+            });
+
+            const chunks: AIChatInterfaceStreamResponse[] = [];
+            for await (const chunk of chatInterface.chatStream(request())) {
+                chunks.push(chunk);
+            }
+
+            expect(chunks[0].choices[0]).toMatchObject({
+                role: 'assistant',
+                content: null,
+                functionCall: {
+                    name: 'get_weather',
+                    arguments: { city: 'Paris' },
+                },
+            });
+            expect(chunks[0].totalTokens).toBe(0);
+            expect(
+                chunks.reduce((sum, chunk) => sum + chunk.totalTokens, 0)
+            ).toBe(10);
+        });
+
+        it('yields an error choice when the stream fails', async () => {
+            sendMock.mockRejectedValueOnce(new Error('throttled'));
+
+            const chunks: AIChatInterfaceStreamResponse[] = [];
+            for await (const chunk of chatInterface.chatStream(request())) {
+                chunks.push(chunk);
+            }
+
+            expect(chunks).toEqual([
+                {
+                    choices: [
+                        {
+                            role: 'system',
+                            content: 'Error: throttled',
+                        },
+                    ],
+                    totalTokens: 0,
+                },
+            ]);
+        });
+
+        it('yields an error choice for a stream exception event', async () => {
+            sendMock.mockResolvedValueOnce({
+                stream: (async function* () {
+                    yield {
+                        validationException: {
+                            message: 'unknown model',
+                        },
+                    };
+                })(),
+            });
+
+            const chunks: AIChatInterfaceStreamResponse[] = [];
+            for await (const chunk of chatInterface.chatStream(request())) {
+                chunks.push(chunk);
+            }
+
+            expect(chunks[0].choices[0].content).toBe('Error: unknown model');
+        });
+    });
+});
+
+function request(
+    overrides: Partial<AIChatInterfaceRequest> = {}
+): AIChatInterfaceRequest {
+    return {
+        model: MODEL,
+        messages: [{ role: 'user', content: 'Hello' }],
+        temperature: 0.5,
+        userId: 'user-1',
+        ...overrides,
+    };
+}
+
+function converseInput(): Record<string, any> {
+    return ConverseCommandMock.mock.calls[
+        ConverseCommandMock.mock.calls.length - 1
+    ][0];
+}
+
+function textResponse(text: string) {
+    return {
+        output: {
+            message: {
+                role: 'assistant',
+                content: [{ text }],
+            },
+        },
+        stopReason: 'end_turn',
+        usage: {
+            inputTokens: 1,
+            outputTokens: 1,
+            totalTokens: 2,
+        },
+    };
+}

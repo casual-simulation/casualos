@@ -40,7 +40,7 @@ A full-featured HTTP and WebSocket server that orchestrates multiple specialized
 
 ### AI & Machine Learning
 
--   **AI Chat**: Multi-model chat interface (OpenAI, Anthropic, Google)
+-   **AI Chat**: Multi-model chat interface (OpenAI, Anthropic, Google, AWS Bedrock)
 -   **Image Generation**: AI-powered image creation (OpenAI DALL-E, Stability AI)
 -   **Skybox Generation**: 360° skybox generation (Blockade Labs)
 -   **3D Model Generation**: AI-driven 3D model creation (Sloyd)
@@ -256,6 +256,7 @@ Major dependencies include:
 -   **axios**: HTTP client for external services
 -   **stripe**: Payment processing
 -   **@anthropic-ai/sdk**: Anthropic AI integration
+-   **@aws-sdk/client-bedrock-runtime**: AWS Bedrock chat integration
 -   **@google/genai**: Google AI integration
 -   **livekit-server-sdk**: Video conferencing
 -   And many more specialized libraries

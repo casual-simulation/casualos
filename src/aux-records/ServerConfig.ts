@@ -868,6 +868,70 @@ Because repo/add_updates is a very common permission, we periodically cache perm
             .describe('The Anthropic AI API Key that should be used.'),
     });
 
+    const bedrockAiSchema = z
+        .object({
+            region: z
+                .string()
+                .min(1)
+                .describe(
+                    'The AWS region that Bedrock Runtime requests should be sent to. For example, "us-east-1".'
+                ),
+            accessKeyId: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    'Optional AWS access key ID. When omitted, the AWS SDK default credential provider chain is used (environment variables, the shared credentials file, and IAM roles).'
+                ),
+            secretAccessKey: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    'Optional AWS secret access key. Required when accessKeyId is set. When both are omitted, the AWS SDK default credential provider chain is used.'
+                ),
+            sessionToken: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    'Optional AWS session token for temporary credentials. Requires accessKeyId and secretAccessKey.'
+                ),
+            endpoint: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    'Optional override for the Bedrock Runtime endpoint. When omitted, the default endpoint for the configured region is used.'
+                ),
+            promptCaching: z
+                .boolean()
+                .optional()
+                .describe(
+                    'Whether chat requests that enable prompt caching should send a Bedrock cache checkpoint. Defaults to false. Leave this off unless the configured models support prompt caching, because Bedrock rejects checkpoints for models that do not.'
+                ),
+        })
+        .superRefine((value, ctx) => {
+            const hasAccessKey = !!value.accessKeyId;
+            const hasSecret = !!value.secretAccessKey;
+            if (hasAccessKey !== hasSecret) {
+                ctx.addIssue({
+                    code: 'custom',
+                    message:
+                        'accessKeyId and secretAccessKey must be provided together. Omit both to use the AWS default credential provider chain.',
+                    path: [hasAccessKey ? 'secretAccessKey' : 'accessKeyId'],
+                });
+            }
+            if (value.sessionToken && !hasAccessKey) {
+                ctx.addIssue({
+                    code: 'custom',
+                    message:
+                        'sessionToken requires accessKeyId and secretAccessKey.',
+                    path: ['sessionToken'],
+                });
+            }
+        });
+
     const blockadeLabsSchema = z.object({
         apiKey: z
             .string()
@@ -911,7 +975,7 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                 provider: z
                     .string()
                     .describe(
-                        'The provider that should be used by default for Chat AI request models that dont have an associated provider. If you want to point to a custom provider, then use the name for the provider.'
+                        'The provider that should be used by default for Chat AI request models that dont have an associated provider. Built-in providers are "openai", "google", "anthropic", and "bedrock". If you want to point to a custom provider, then use the name for the provider.'
                     ),
                 defaultModel: z
                     .string()
@@ -925,7 +989,12 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                             z.string(),
                             z.object({
                                 provider: z
-                                    .enum(['openai', 'google', 'anthropic'])
+                                    .enum([
+                                        'openai',
+                                        'google',
+                                        'anthropic',
+                                        'bedrock',
+                                    ])
                                     .optional(),
                                 model: z.string(),
                             }),
@@ -1568,6 +1637,11 @@ Because repo/add_updates is a very common permission, we periodically cache perm
             .optional()
             .describe(
                 'Anthropic AI options. If omitted, then it will not be possible to use Anthropic AI (i.e. Claude).'
+            ),
+        bedrock: bedrockAiSchema
+            .optional()
+            .describe(
+                'AWS Bedrock options. If omitted, then it will not be possible to use AWS Bedrock chat models. When accessKeyId and secretAccessKey are omitted, the AWS SDK default credential provider chain is used.'
             ),
         humeai: humeAiSchema
             .optional()
