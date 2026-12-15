@@ -36,14 +36,35 @@ import type {
     StripeAccountStatus,
     SubscriptionFilter,
 } from '@casual-simulation/aux-records';
-import { isActiveSubscription } from '@casual-simulation/aux-records';
+import {
+    getDefaultSubscriptionPeriod,
+    isActiveSubscription,
+    numericPeriodBounds,
+} from '@casual-simulation/aux-records';
 import type { PrismaClient, Prisma } from './generated';
 import { convertToMillis } from './Utils';
 import { v4 as uuid } from 'uuid';
-import { DateTime } from 'luxon';
 import { traced } from '@casual-simulation/aux-records/tracing/TracingDecorators';
 
 const TRACE_NAME = 'PrismaMetricsStore';
+
+function createdAtPeriod(metrics: {
+    currentPeriodStartMs: number | null;
+    currentPeriodEndMs: number | null;
+}): { createdAt?: { gte: Date; lt: Date } } {
+    const period = numericPeriodBounds(
+        metrics.currentPeriodStartMs,
+        metrics.currentPeriodEndMs
+    );
+    return period
+        ? {
+              createdAt: {
+                  gte: new Date(period.gte),
+                  lt: new Date(period.lt),
+              },
+          }
+        : {};
+}
 
 export class PrismaMetricsStore implements MetricsStore {
     private _client: PrismaClient;
@@ -145,10 +166,7 @@ export class PrismaMetricsStore implements MetricsStore {
         const metrics = await this.getSubscriptionRecordMetrics(filter);
 
         const where: Prisma.AiOpenAIRealtimeMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -193,10 +211,7 @@ export class PrismaMetricsStore implements MetricsStore {
         const metrics = await this.getSubscriptionRecordMetrics(filter);
 
         const where: Prisma.AiSloydMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -354,10 +369,7 @@ export class PrismaMetricsStore implements MetricsStore {
         const metrics = await this.getSubscriptionRecordMetrics(filter);
 
         const where: Prisma.AiImageMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -402,10 +414,7 @@ export class PrismaMetricsStore implements MetricsStore {
         const metrics = await this.getSubscriptionRecordMetrics(filter);
 
         const where: Prisma.AiSkyboxMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -462,10 +471,7 @@ export class PrismaMetricsStore implements MetricsStore {
         const metrics = await this.getSubscriptionRecordMetrics(filter);
 
         const where: Prisma.AiChatMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -766,23 +772,9 @@ export class PrismaMetricsStore implements MetricsStore {
     @traced(TRACE_NAME)
     private async _getDefaultSubscriptionPeriod() {
         const config = await this._config.getSubscriptionConfiguration();
-        let currentPeriodStartMs: number = null;
-        let currentPeriodEndMs: number = null;
-
-        if (config?.defaultFeatures?.defaultPeriodLength) {
-            const now = DateTime.utc();
-            const periodStart = now.minus(
-                config.defaultFeatures.defaultPeriodLength
-            );
-
-            currentPeriodStartMs = periodStart.toMillis();
-            currentPeriodEndMs = now.toMillis();
-        }
-
-        return {
-            currentPeriodStartMs,
-            currentPeriodEndMs,
-        };
+        return getDefaultSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
     }
 
     findSubscriptionInfoByRecordName(recordName: string) {

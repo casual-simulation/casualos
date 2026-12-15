@@ -59,6 +59,7 @@ export type {
 } from './AIController';
 export * from './AIChatInterface';
 export * from './AIChatModels';
+export * from './SubscriptionPeriod';
 export * from './OpenAIChatInterface';
 export * from './AIGenerateSkyboxInterface';
 export * from './BlockadeLabsGenerateSkyboxInterface';
