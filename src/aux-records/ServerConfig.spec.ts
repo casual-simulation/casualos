@@ -2371,10 +2371,9 @@ describe('serverConfigSchema', () => {
                 ai: {
                     chat: {
                         provider: 'bedrock',
-                        defaultModel:
-                            'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                        defaultModel: 'us.anthropic.claude-sonnet-4-6',
                         allowedModels: [
-                            'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                            'us.anthropic.claude-sonnet-4-6',
                             'amazon.nova-lite-v1:0',
                         ],
                         allowedSubscriptionTiers: true,
@@ -2391,7 +2390,7 @@ describe('serverConfigSchema', () => {
             });
             expect(result.data.ai.chat.provider).toBe('bedrock');
             expect(result.data.ai.chat.allowedModels).toEqual([
-                'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                'us.anthropic.claude-sonnet-4-6',
                 'amazon.nova-lite-v1:0',
             ]);
         });
@@ -2404,7 +2403,7 @@ describe('serverConfigSchema', () => {
                         defaultModel: 'amazon.nova-lite-v1:0',
                         allowedModels: [
                             'amazon.nova-lite-v1:0',
-                            { model: 'amazon.nova-pro-v1:0' },
+                            { model: 'us.amazon.nova-pro-v1:0' },
                             { provider: 'openai', model: 'gpt-4o' },
                         ],
                         allowedSubscriptionTiers: true,
@@ -2418,7 +2417,7 @@ describe('serverConfigSchema', () => {
             }
             expect(result.data.ai.chat.allowedModels).toEqual([
                 'amazon.nova-lite-v1:0',
-                { model: 'amazon.nova-pro-v1:0' },
+                { model: 'us.amazon.nova-pro-v1:0' },
                 { provider: 'openai', model: 'gpt-4o' },
             ]);
         });

@@ -21,13 +21,13 @@ describe('mapAllowedChatModels()', () => {
     it('assigns a plain model list to the default provider', () => {
         expect(
             mapAllowedChatModels('bedrock', [
-                'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                'us.anthropic.claude-sonnet-4-6',
                 'amazon.nova-lite-v1:0',
             ])
         ).toEqual([
             {
                 provider: 'bedrock',
-                model: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                model: 'us.anthropic.claude-sonnet-4-6',
             },
             {
                 provider: 'bedrock',
@@ -48,14 +48,16 @@ describe('mapAllowedChatModels()', () => {
         expect(
             mapAllowedChatModels('bedrock', [
                 'amazon.nova-lite-v1:0',
-                { model: 'anthropic.claude-3-5-haiku-20241022-v1:0' },
+                {
+                    model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+                },
                 { provider: 'openai', model: 'gpt-4o' },
             ])
         ).toEqual([
             { provider: 'bedrock', model: 'amazon.nova-lite-v1:0' },
             {
                 provider: 'bedrock',
-                model: 'anthropic.claude-3-5-haiku-20241022-v1:0',
+                model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
             },
             { provider: 'openai', model: 'gpt-4o' },
         ]);

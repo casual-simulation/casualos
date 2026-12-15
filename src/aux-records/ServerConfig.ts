@@ -1043,7 +1043,7 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                     )
                     .min(1)
                     .describe(
-                        'The list of models that are allowed for Chat AI requests. A string uses the default provider above, so a Bedrock server can list model ids directly (for example ["anthropic.claude-3-5-sonnet-20241022-v2:0", "amazon.nova-lite-v1:0"]). An object { provider, model } selects a different provider for that model. Omitting provider on the object also uses the default provider.'
+                        'The list of models that are allowed for Chat AI requests. A string uses the default provider above, so a Bedrock server can list model ids directly (for example ["us.anthropic.claude-sonnet-4-6", "amazon.nova-lite-v1:0"]). Newer Claude models on Bedrock need a cross-region inference profile id (us., eu., or apac. prefix). An object { provider, model } selects a different provider for that model. Omitting provider on the object also uses the default provider.'
                     ),
                 allowedSubscriptionTiers: z
                     .union([z.literal(true), z.array(z.string())])

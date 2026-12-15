@@ -48,7 +48,7 @@ const ClientMock = BedrockRuntimeClient as unknown as jest.Mock;
 const ConverseCommandMock = ConverseCommand as unknown as jest.Mock;
 const ConverseStreamCommandMock = ConverseStreamCommand as unknown as jest.Mock;
 
-const MODEL = 'anthropic.claude-3-5-sonnet-20241022-v2:0';
+const MODEL = 'us.anthropic.claude-sonnet-4-6';
 
 describe('BedrockAIChatInterface', () => {
     let errorSpy: jest.SpyInstance;

@@ -12,6 +12,7 @@
     -   Supports system messages, multi-turn history, base64 images (`png`, `jpeg`, `gif`, and `webp`), token usage, and function-call history. Function calls are mapped to Bedrock tool use. The native response is available on the `bedrock` property.
     -   Authenticate with a Bedrock API key. Set `bedrock.apiKey` to the bearer token from the Bedrock console (the same value as `AWS_BEARER_TOKEN_BEDROCK`). That is the recommended configuration, and it matches how the other chat providers take an `apiKey`.
     -   When `ai.chat.provider` is `"bedrock"`, `allowedModels` can be a plain list of model ids. Each string uses that default provider, the same way it does for OpenAI, Google, and Anthropic. An entry can still be `{ "provider": "openai", "model": "gpt-4o" }` when one model should use a different provider.
+    -   Newer Claude models on Bedrock must be called with a cross-region inference profile id (`us.`, `eu.`, or `apac.` prefix), for example `us.anthropic.claude-sonnet-4-6`. The bare foundation-model id is rejected.
     -   Credential precedence is:
         1. `bedrock.apiKey` — HTTP bearer authentication.
         2. `bedrock.accessKeyId` and `bedrock.secretAccessKey` (optional `sessionToken`) — IAM SigV4 credentials. These are ignored when `apiKey` is set.
@@ -28,9 +29,9 @@
             "ai": {
                 "chat": {
                     "provider": "bedrock",
-                    "defaultModel": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                    "defaultModel": "us.anthropic.claude-sonnet-4-6",
                     "allowedModels": [
-                        "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                        "us.anthropic.claude-sonnet-4-6",
                         "amazon.nova-lite-v1:0"
                     ],
                     "allowedSubscriptionTiers": true
