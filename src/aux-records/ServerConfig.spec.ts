@@ -17,6 +17,7 @@
  */
 import { getSchemaMetadata } from '@casual-simulation/aux-common';
 import { getServerConfigSchema } from './ServerConfig';
+import { getPublicKeyV1, keypair } from '@casual-simulation/crypto';
 
 describe('serverConfigSchema', () => {
     const serverConfigSchema = getServerConfigSchema();
@@ -2263,6 +2264,102 @@ describe('serverConfigSchema', () => {
 
         expect(result.success).toBe(true);
         expect(result).toMatchSnapshot();
+    });
+
+    describe('serviceAccounts', () => {
+        const publicKey = getPublicKeyV1(keypair('password'));
+
+        it('should parse a valid configuration', () => {
+            const result = serverConfigSchema.safeParse({
+                serviceAccounts: {
+                    audience: 'https://api.example.com',
+                    keys: [
+                        {
+                            keyId: 'key1',
+                            serviceId: 'service1',
+                            publicKey,
+                            allowedIpAddresses: [
+                                '10.0.0.0/8',
+                                '127.0.0.1',
+                                '::1',
+                                '2001:db8::/32',
+                            ],
+                        },
+                    ],
+                    maxClockSkewMs: 60000,
+                    sessionLifetimeMs: 600000,
+                },
+            });
+
+            expect(result.success).toBe(true);
+            expect(result.data.serviceAccounts).toEqual({
+                audience: 'https://api.example.com',
+                keys: [
+                    {
+                        keyId: 'key1',
+                        serviceId: 'service1',
+                        publicKey,
+                        allowedIpAddresses: [
+                            '10.0.0.0/8',
+                            '127.0.0.1',
+                            '::1',
+                            '2001:db8::/32',
+                        ],
+                    },
+                ],
+                maxClockSkewMs: 60000,
+                sessionLifetimeMs: 600000,
+            });
+        });
+
+        it('should reject keys that are not public keys', () => {
+            const result = serverConfigSchema.safeParse({
+                serviceAccounts: {
+                    audience: 'https://api.example.com',
+                    keys: [
+                        {
+                            keyId: 'key1',
+                            serviceId: 'service1',
+                            publicKey: 'vK1.abc.def',
+                        },
+                    ],
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
+
+        it('should reject invalid IP addresses', () => {
+            for (let address of ['abc', '10.0.0.0/33', '10.0.0.0/x']) {
+                const result = serverConfigSchema.safeParse({
+                    serviceAccounts: {
+                        audience: 'https://api.example.com',
+                        keys: [
+                            {
+                                keyId: 'key1',
+                                serviceId: 'service1',
+                                publicKey,
+                                allowedIpAddresses: [address],
+                            },
+                        ],
+                    },
+                });
+
+                expect(result.success).toBe(false);
+            }
+        });
+
+        it('should reject session lifetimes over 24 hours', () => {
+            const result = serverConfigSchema.safeParse({
+                serviceAccounts: {
+                    audience: 'https://api.example.com',
+                    keys: [],
+                    sessionLifetimeMs: 24 * 60 * 60 * 1000 + 1,
+                },
+            });
+
+            expect(result.success).toBe(false);
+        });
     });
 
     it('should be able to generate schema metadata', () => {

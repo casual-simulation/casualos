@@ -46,6 +46,8 @@ import type {
 } from '../common/RemoteActions';
 import type { ConnectionInfo } from '../common/ConnectionInfo';
 import type { TimeSample } from '@casual-simulation/timesync';
+import { mergeUpdates } from 'yjs';
+import { fromByteArray, toByteArray } from 'base64-js';
 
 export const DEFAULT_BRANCH_NAME = 'default';
 
@@ -57,6 +59,7 @@ export class InstRecordsClient {
     private _sentUpdates: Map<string, Map<number, SentUpdates>>;
     private _updateCounter: number = 0;
     private _watchedBranches: Set<string>;
+    private _branchProtocols: Map<string, WatchBranchMessage['protocol']>;
     private _connectedBranches: Set<string>;
     private _connectedDevices: Map<string, Map<string, ConnectionInfo>>;
     private _connectedDeviceBranches: Set<string>;
@@ -116,30 +119,112 @@ export class InstRecordsClient {
     }
 
     private _resendUpdates() {
+        const now = Date.now();
         for (let [branchKey, updates] of this._sentUpdates) {
-            for (let [updateId, sentUpdate] of updates) {
+            let shouldResend = false;
+            for (let sentUpdate of updates.values()) {
                 const lastTryTime = sentUpdate.lastTryTimeMs;
                 const retryAfter =
                     this._resendUpdatesAfter *
                     Math.pow(2, Math.min(sentUpdate.tryCount - 1, 3));
 
-                const now = Date.now();
                 if (lastTryTime + retryAfter <= now) {
-                    sentUpdate.tryCount += 1;
-                    sentUpdate.lastTryTimeMs = now;
-                    let [recordName, inst, branch] = branchKey.split('/');
-                    if (!recordName) {
-                        recordName = null;
-                    }
-                    this._sendAddUpdates(
-                        recordName,
-                        inst,
-                        branch,
-                        sentUpdate.updates,
-                        updateId
-                    );
+                    shouldResend = true;
+                    break;
                 }
             }
+
+            if (!shouldResend) {
+                continue;
+            }
+
+            let [recordName, inst, branch] = branchKey.split('/');
+            if (!recordName) {
+                recordName = null;
+            }
+
+            // Batch all of the pending updates into a single message
+            // instead of sending one message per pending update.
+            const sentUpdate = this._consolidateSentUpdates(branchKey, updates);
+            if (!sentUpdate) {
+                continue;
+            }
+            sentUpdate.tryCount += 1;
+            sentUpdate.lastTryTimeMs = now;
+            this._sendAddUpdates(
+                recordName,
+                inst,
+                branch,
+                sentUpdate.updates,
+                sentUpdate.updateId
+            );
+        }
+    }
+
+    /**
+     * Combines all of the unacknowledged updates in the given list into a single entry so that they can be sent in a single message.
+     * If the list contains multiple entries, then they are replaced with a new entry that has a new update ID.
+     * A new ID is used so that acknowledgements for previously sent (partial) messages do not mark the combined updates as received.
+     * If the branch uses the yjs "updates" protocol, then the updates are also merged into a single yjs update.
+     * Returns the single entry that remains in the list, or null if the list is empty.
+     * @param key The key of the branch that the updates are for.
+     * @param list The list of sent updates.
+     */
+    private _consolidateSentUpdates(
+        key: string,
+        list: Map<number, SentUpdates>
+    ): SentUpdates | null {
+        if (list.size <= 0) {
+            return null;
+        } else if (list.size === 1) {
+            const entry: SentUpdates = list.values().next().value;
+            entry.updates = this._mergeUpdates(key, entry.updates);
+            return entry;
+        }
+
+        const entries = [...list.values()].sort(
+            (a, b) => a.updateId - b.updateId
+        );
+        this._updateCounter += 1;
+        const combined: SentUpdates = {
+            updates: this._mergeUpdates(
+                key,
+                entries.flatMap((e) => e.updates)
+            ),
+            updateId: this._updateCounter,
+            sentTimeMs: Math.min(...entries.map((e) => e.sentTimeMs)),
+            lastTryTimeMs: Math.max(...entries.map((e) => e.lastTryTimeMs)),
+            tryCount: Math.max(...entries.map((e) => e.tryCount)),
+        };
+
+        list.clear();
+        list.set(combined.updateId, combined);
+        return combined;
+    }
+
+    /**
+     * Merges the given updates into a single update if the branch uses the yjs "updates" protocol.
+     * Returns the given updates unchanged if the branch uses a different protocol or if the updates could not be merged.
+     * @param key The key of the branch that the updates are for.
+     * @param updates The base64 encoded updates.
+     */
+    private _mergeUpdates(key: string, updates: string[]): string[] {
+        if (
+            updates.length <= 1 ||
+            this._branchProtocols.get(key) !== 'updates'
+        ) {
+            return updates;
+        }
+
+        try {
+            const merged = mergeUpdates(updates.map((u) => toByteArray(u)));
+            return [fromByteArray(merged)];
+        } catch (err) {
+            console.error(
+                '[InstRecordsClient] Unable to merge updates. Sending them unmerged.',
+                err
+            );
+            return updates;
         }
     }
 
@@ -149,6 +234,7 @@ export class InstRecordsClient {
         this._sentUpdates = new Map();
         this._connectedDevices = new Map();
         this._watchedBranches = new Set();
+        this._branchProtocols = new Map();
         this._connectedBranches = new Set();
         this._connectedDeviceBranches = new Set();
     }
@@ -209,6 +295,9 @@ export class InstRecordsClient {
         const branch = branchEvent.branch;
         const watchedBranchKey = branchKey(recordName, inst, branch);
         this._watchedBranches.add(watchedBranchKey);
+        if (branchEvent.protocol) {
+            this._branchProtocols.set(watchedBranchKey, branchEvent.protocol);
+        }
         return this._whenConnected().pipe(
             tap((connected) => {
                 if (
@@ -245,13 +334,22 @@ export class InstRecordsClient {
                                     branch
                                 );
 
-                                for (let [key, value] of list) {
+                                // Send all of the pending updates in a single message.
+                                // Sending a separate message for each pending update
+                                // can overwhelm the server when a client has built up
+                                // a lot of updates while disconnected.
+                                const pending = this._consolidateSentUpdates(
+                                    watchedBranchKey,
+                                    list
+                                );
+                                if (pending) {
+                                    pending.lastTryTimeMs = Date.now();
                                     this._sendAddUpdates(
                                         recordName,
                                         inst,
                                         branch,
-                                        value.updates,
-                                        key
+                                        pending.updates,
+                                        pending.updateId
                                     );
                                 }
                             }
@@ -788,7 +886,10 @@ export class InstRecordsClient {
         updates: string[],
         updateId: number
     ) {
-        if (this._watchedBranches.has(branch) && !this.connection.isConnected) {
+        if (
+            this._watchedBranches.has(branchKey(recordName, inst, branch)) &&
+            !this.connection.isConnected
+        ) {
             // Skip sending the atoms because we're watching the branch and we're not connected.
             // This means that the new atoms are saved in the sent atoms list so they will be resent
             // when we reconnect.

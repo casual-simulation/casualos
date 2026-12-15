@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from '@casual-simulation/aux-records/StudioEmailServerConfig';
 import type { PrivacyFeatures, UserRole } from '@casual-simulation/aux-common';
 import { hasValue } from '@casual-simulation/aux-common';
 import type {
@@ -34,6 +35,8 @@ import type {
     HumeConfig,
     LoomConfig,
     CustomDomain,
+    CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from '@casual-simulation/aux-records';
 import type {
@@ -169,7 +172,30 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
         throw new Error('Method not implemented.');
     }
 
-    markCustomDomainAsVerified(domainId: string): Promise<void> {
+    listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        throw new Error('Method not implemented.');
+    }
+
+    listVerifiedCustomDomains(
+        afterId: string | null,
+        limit: number
+    ): Promise<CustomDomain[]> {
+        throw new Error('Method not implemented.');
+    }
+
+    updateCustomDomainVerification(
+        domainId: string,
+        update: CustomDomainVerificationUpdate
+    ): Promise<void> {
+        throw new Error('Method not implemented.');
+    }
+
+    updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
         throw new Error('Method not implemented.');
     }
 
@@ -217,6 +243,19 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
     }
 
     getStudioHumeConfig(studioId: string): Promise<HumeConfig | null> {
+        throw new Error('Method not implemented.');
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        return null;
+    }
+
+    updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
         throw new Error('Method not implemented.');
     }
 
@@ -579,6 +618,22 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
         return null;
     }
 
+    async findUserByPrivo2ServiceId(serviceId: string): Promise<AuthUser> {
+        const user = await this._users.findOne({
+            privo2ServiceId: serviceId,
+        });
+
+        if (user) {
+            const { _id, ...rest } = user;
+            return {
+                id: _id,
+                ...rest,
+            };
+        }
+
+        return null;
+    }
+
     async setRevokeAllSessionsTimeForUser(
         userId: string,
         allSessionRevokeTimeMs: number
@@ -660,8 +715,13 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     banTimeMs: user.banTimeMs,
                     banReason: user.banReason,
                     privoServiceId: user.privoServiceId,
+                    privo2ServiceId: user.privo2ServiceId,
+                    privo2GranterServiceId: user.privo2GranterServiceId,
+                    privo2ConsentId: user.privo2ConsentId,
                     privoParentServiceId: user.privoParentServiceId,
                     role: user.role,
+                    isServiceAccount: user.isServiceAccount,
+                    serviceAccountServiceId: user.serviceAccountServiceId,
                 },
             },
             {
@@ -704,8 +764,13 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
             banTimeMs: user.banTimeMs,
             banReason: user.banReason,
             privoServiceId: user.privoServiceId,
+            privo2ServiceId: user.privo2ServiceId,
+            privo2GranterServiceId: user.privo2GranterServiceId,
+            privo2ConsentId: user.privo2ConsentId,
             privoParentServiceId: user.privoParentServiceId,
             role: user.role,
+            isServiceAccount: user.isServiceAccount,
+            serviceAccountServiceId: user.serviceAccountServiceId,
         });
 
         return {
@@ -841,6 +906,7 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     nextSessionId: session.nextSessionId,
                     ipAddress: session.ipAddress,
                     connectionSecret: session.connectionSecret,
+                    serviceAccountKeyId: session.serviceAccountKeyId,
                 },
             },
             {
@@ -1530,6 +1596,10 @@ export class MongoDBAuthStore implements AuthStore, RecordsStore {
                     email: user.email,
                     phoneNumber: user.phoneNumber,
                     privoServiceId: user.privoServiceId,
+                    privo2ServiceId: user.privo2ServiceId,
+                    ...(user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             });
         }
@@ -1598,10 +1668,15 @@ export interface MongoDBAuthUser {
     banReason?: AuthUser['banReason'];
 
     privoServiceId?: string;
+    privo2ServiceId?: string | null;
+    privo2GranterServiceId?: string | null;
+    privo2ConsentId?: string | null;
     privoParentServiceId?: string;
 
     privacyFeatures?: PrivacyFeatures;
     role?: UserRole;
+    isServiceAccount?: boolean | null;
+    serviceAccountServiceId?: string | null;
 }
 
 export interface MongoDBUserAuthenticator extends AuthUserAuthenticator {
@@ -1693,6 +1768,11 @@ export interface MongoDBAuthSession {
      * The IP Address that the session was granted to.
      */
     ipAddress: string;
+
+    /**
+     * The ID of the service account key that issued the session.
+     */
+    serviceAccountKeyId?: string | null;
 }
 
 /**

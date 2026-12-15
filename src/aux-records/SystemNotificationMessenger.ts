@@ -83,7 +83,8 @@ export type RecordsNotification =
     | UserInstReportNotification
     | ModerationResourceScanNotification
     | StudioComIdRequestNotification
-    | PackageVersionPublishNotification;
+    | PackageVersionPublishNotification
+    | CustomDomainNotification;
 
 /**
  * Defines a base interface for a notification that is related to a record.
@@ -198,13 +199,65 @@ export interface StudioComIdRequestNotification extends ResourceNotification {
      * The request that this notification is for.
      */
     request: StudioComIdRequest;
+
+    /**
+     * Whether the request was automatically approved.
+     * If true, then the comId has already been assigned to the studio and no action is needed.
+     */
+    autoApproved?: boolean;
 }
+
+/**
+ * Defines a notification that is sent when a custom domain is created, verified, unverified or deleted.
+ *
+ * The resourceId is the ID of the custom domain.
+ */
+export interface CustomDomainNotification extends ResourceNotification {
+    resource: 'custom_domain';
+
+    /**
+     * The action that was taken on the custom domain.
+     *
+     * - created: The domain was added to a studio. It is not verified yet.
+     * - verified: The domain's DNS records were checked and the domain is now verified.
+     * - unverified: The domain failed too many verification checks in a row and is no longer verified.
+     * - deleted: The domain was removed from the studio.
+     */
+    action: CustomDomainNotificationActions;
+
+    /**
+     * The domain name.
+     */
+    domainName: string;
+
+    /**
+     * The ID of the studio that the domain belongs to.
+     */
+    studioId: string;
+
+    /**
+     * The comID of the studio that the domain belongs to.
+     * Null if the studio does not have a comID.
+     */
+    comId: string | null;
+}
+
+/**
+ * The actions that can be sent in a custom domain notification.
+ */
+export type CustomDomainNotificationActions =
+    | 'created'
+    | 'verified'
+    | 'unverified'
+    | 'deleted';
 
 export type NotificationResourceActions =
     | 'created'
     | 'updated'
     | 'deleted'
-    | 'scanned';
+    | 'scanned'
+    | 'verified'
+    | 'unverified';
 
 export const slackSchema = z.object({
     webhookUrl: z
@@ -281,6 +334,8 @@ export function formatNotificationAsString(
             );
         case 'package_version_publish':
             return formatPackageVersionPublishNotification(notification);
+        case 'custom_domain':
+            return formatCustomDomainNotificationAsString(notification);
         default:
             return JSON.stringify(notification, undefined, 2);
     }
@@ -323,7 +378,11 @@ Studio ID: ${notification.request.studioId}
 Requested comID: ${notification.request.requestedComId}
 Time: ${time}
 Reporting User: ${notification.request.userId ?? '(null)'}
-Requesting IP: ${notification.request.requestingIpAddress ?? '(null)'}`;
+Requesting IP: ${notification.request.requestingIpAddress ?? '(null)'}${
+        notification.autoApproved
+            ? '\nStatus: Automatically approved (no action needed)'
+            : ''
+    }`;
 }
 
 export function formatModerationResourceScanNotificationAsString(
@@ -380,5 +439,20 @@ Entitlements: [${notification.package.entitlements
         .map((e) => `${e.feature}:${e.scope}`)
         .join(', ')}]
 Markers: [${notification.package.markers.join(', ')}]
+Time: ${time}`;
+}
+
+export function formatCustomDomainNotificationAsString(
+    notification: CustomDomainNotification
+): string {
+    const time = DateTime.fromMillis(notification.timeMs, {
+        zone: 'utc',
+    }).toISO();
+    return `A custom domain was ${notification.action}.
+
+Domain: ${notification.domainName}
+Domain ID: ${notification.resourceId}
+Studio ID: ${notification.studioId}
+comID: ${notification.comId ?? '(null)'}
 Time: ${time}`;
 }

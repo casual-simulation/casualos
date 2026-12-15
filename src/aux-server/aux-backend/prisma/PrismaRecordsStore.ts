@@ -15,6 +15,8 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from '@casual-simulation/aux-records/StudioEmailServerConfig';
+import { STUDIO_EMAIL_SERVER_CONFIG } from '@casual-simulation/aux-records/StudioEmailServerConfig';
 import { hasValue } from '@casual-simulation/aux-common';
 import type {
     Record,
@@ -35,6 +37,8 @@ import type {
     StripeAccountStatus,
     StripeRequirementsStatus,
     CustomDomain,
+    CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from '@casual-simulation/aux-records';
 import {
@@ -43,7 +47,12 @@ import {
     LOOM_CONFIG,
     HUME_CONFIG,
 } from '@casual-simulation/aux-records';
-import type { PrismaClient, Prisma, Studio as PrismaStudio } from './generated';
+import type {
+    PrismaClient,
+    Studio as PrismaStudio,
+    CustomDomain as PrismaCustomDomain,
+} from './generated';
+import { Prisma } from './generated';
 import { convertToDate, convertToMillis } from './Utils';
 import { traced } from '@casual-simulation/aux-records/tracing/TracingDecorators';
 import type z from 'zod';
@@ -106,12 +115,7 @@ export class PrismaRecordsStore implements RecordsStore {
         }
 
         return {
-            id: domain.id,
-            domainName: domain.domainName,
-            studioId: domain.studioId,
-            verificationKey: domain.verificationKey,
-            verified: domain.verified as true | null,
-            expectedHostName: domain.expectedHostName,
+            ...this._convertToCustomDomain(domain),
             studio: this._convertToStudio(domain.studio),
         };
     }
@@ -125,14 +129,7 @@ export class PrismaRecordsStore implements RecordsStore {
             },
         });
 
-        return domains.map((domain) => ({
-            id: domain.id,
-            domainName: domain.domainName,
-            studioId: domain.studioId,
-            verificationKey: domain.verificationKey,
-            verified: domain.verified as true | null,
-            expectedHostName: domain.expectedHostName,
-        }));
+        return domains.map((domain) => this._convertToCustomDomain(domain));
     }
 
     async getVerifiedCustomDomainByName(
@@ -158,25 +155,94 @@ export class PrismaRecordsStore implements RecordsStore {
         }
 
         return {
+            ...this._convertToCustomDomain(domain),
+            studio: this._convertToStudio(domain.studio),
+        };
+    }
+
+    async listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        if (!domainName) {
+            return [];
+        }
+        const domains = await this._client.customDomain.findMany({
+            where: {
+                domainName,
+            },
+            include: {
+                studio: true,
+            },
+        });
+
+        return domains.map((domain) => ({
+            ...this._convertToCustomDomain(domain),
+            studio: this._convertToStudio(domain.studio),
+        }));
+    }
+
+    async listVerifiedCustomDomains(
+        afterId: string | null,
+        limit: number
+    ): Promise<CustomDomain[]> {
+        const domains = await this._client.customDomain.findMany({
+            where: {
+                verified: true,
+                ...(afterId ? { id: { gt: afterId } } : {}),
+            },
+            orderBy: {
+                id: 'asc',
+            },
+            take: limit,
+        });
+
+        return domains.map((domain) => this._convertToCustomDomain(domain));
+    }
+
+    async updateCustomDomainVerification(
+        domainId: string,
+        update: CustomDomainVerificationUpdate
+    ): Promise<void> {
+        await this._client.customDomain.update({
+            where: {
+                id: domainId,
+            },
+            data: {
+                verified: update.verified,
+                lastCheckedAt: new Date(update.lastCheckedAtMs),
+                consecutiveFailedChecks: update.consecutiveFailedChecks,
+            },
+        });
+    }
+
+    async updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
+        await this._client.customDomain.updateMany({
+            where: {
+                id: domainId,
+            },
+            data: {
+                appConfig: appConfig
+                    ? (appConfig as Prisma.InputJsonObject)
+                    : Prisma.DbNull,
+            },
+        });
+    }
+
+    private _convertToCustomDomain(domain: PrismaCustomDomain): CustomDomain {
+        return {
             id: domain.id,
             domainName: domain.domainName,
             studioId: domain.studioId,
             verificationKey: domain.verificationKey,
             verified: domain.verified as true | null,
             expectedHostName: domain.expectedHostName,
-            studio: this._convertToStudio(domain.studio),
+            lastCheckedAtMs: domain.lastCheckedAt?.getTime() ?? null,
+            consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: (domain.appConfig as CustomDomainAppConfig) ?? null,
         };
-    }
-
-    async markCustomDomainAsVerified(domainId: string): Promise<void> {
-        await this._client.customDomain.update({
-            where: {
-                id: domainId,
-            },
-            data: {
-                verified: true,
-            },
-        });
     }
 
     async getStudioHumeConfig(studioId: string): Promise<HumeConfig | null> {
@@ -194,6 +260,46 @@ export class PrismaRecordsStore implements RecordsStore {
         }
 
         return zodParseConfig(studio.humeConfig, HUME_CONFIG);
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        const studio = await this._client.studio.findUnique({
+            where: {
+                id: studioId,
+            },
+            select: {
+                emailServerConfig: true,
+            },
+        });
+
+        if (!studio) {
+            return null;
+        }
+
+        return (
+            zodParseConfig(
+                studio.emailServerConfig,
+                STUDIO_EMAIL_SERVER_CONFIG
+            ) ?? null
+        );
+    }
+
+    async updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
+        await this._client.studio.update({
+            where: {
+                id: studioId,
+            },
+            data: {
+                emailServerConfig: config
+                    ? (config as Prisma.InputJsonObject)
+                    : Prisma.DbNull,
+            },
+        });
     }
 
     async updateStudioHumeConfig(
@@ -707,6 +813,8 @@ export class PrismaRecordsStore implements RecordsStore {
                         email: true,
                         phoneNumber: true,
                         privoServiceId: true,
+                        privo2ServiceId: true,
+                        isServiceAccount: true,
                     },
                 },
                 role: true,
@@ -738,6 +846,10 @@ export class PrismaRecordsStore implements RecordsStore {
                     email: a.user.email,
                     phoneNumber: a.user.phoneNumber,
                     privoServiceId: a.user.privoServiceId,
+                    privo2ServiceId: a.user.privo2ServiceId,
+                    ...(a.user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             };
 

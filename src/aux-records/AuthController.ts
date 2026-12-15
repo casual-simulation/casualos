@@ -15,6 +15,11 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { Privo2ClientInterface } from './Privo2Client';
+import { PRIVO2_OPEN_ID_PROVIDER } from './Privo2Client';
+import { Privo2ApiError } from './Privo2ConsentClient';
+import { z } from 'zod';
+
 import type {
     AddressType,
     AuthListedUserAuthenticator,
@@ -41,12 +46,20 @@ import {
     verifyPasswordAgainstHashes,
 } from './InstrumentedHashHelpers';
 import { fromByteArray } from 'base64-js';
-import type { AuthMessenger } from './AuthMessenger';
+import type {
+    AuthMessenger,
+    AuthMessengerEmailContent,
+    SendCodeResult,
+} from './AuthMessenger';
+import type { CustomEmailSender } from './CustomEmailSender';
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
+import { renderLoginEmail } from './LoginEmailTemplate';
 import type { RegexRule } from './Utils';
 import { cleanupObject, isActiveSubscription, isStringValid } from './Utils';
 import { randomCode } from './CryptoUtils';
 import type { ContractFeaturesConfiguration } from './SubscriptionConfiguration';
 import {
+    getComIdFeatures,
     getContractFeatures,
     getSubscription,
     type SubscriptionConfiguration,
@@ -104,6 +117,7 @@ import type {
     StripeRequirementsStatus,
 } from './StripeInterface';
 import type { RecordsStore, Studio } from './RecordsStore';
+import { normalizeDomainName } from './dns/DomainNames';
 
 const TRACE_NAME = 'AuthController';
 
@@ -215,6 +229,7 @@ export class AuthController {
     private _config: ConfigurationStore;
     private _privoClient: PrivoClientInterface = null;
     private _genericOpenIDClient: GenericOpenIDClientInterface = null;
+    private _serviceAccountKeyIds: Set<string> = new Set();
     private _webAuthNRelyingParties: RelyingParty[];
     private _privoEnabled: boolean;
 
@@ -233,7 +248,9 @@ export class AuthController {
         recordsStore: RecordsStore,
         privoClient: PrivoClientInterface = null,
         relyingParties: RelyingParty[] = [],
-        genericOpenIDClient: GenericOpenIDClientInterface = null
+        genericOpenIDClient: GenericOpenIDClientInterface = null,
+        private _privo2Client: Privo2ClientInterface = null,
+        private _customEmailSender: CustomEmailSender = null
     ) {
         this._store = authStore;
         this._messenger = messenger;
@@ -285,6 +302,202 @@ export class AuthController {
      */
     set genericOpenIDClient(value: GenericOpenIDClientInterface) {
         this._genericOpenIDClient = value;
+    }
+
+    /**
+     * Gets the IDs of the service account keys that are currently configured.
+     * Sessions that were issued with a key that is not in this set are not valid.
+     */
+    get serviceAccountKeyIds(): ReadonlySet<string> {
+        return this._serviceAccountKeyIds;
+    }
+
+    /**
+     * Sets the IDs of the service account keys that are currently configured.
+     * Sessions that were issued with a key that is not in this set are not valid.
+     */
+    set serviceAccountKeyIds(value: Iterable<string> | null) {
+        this._serviceAccountKeyIds = new Set(value ?? []);
+    }
+
+    /**
+     * Determines whether the given session was issued with a service account key that has since been removed.
+     * @param session The session.
+     */
+    private _isServiceAccountKeyRemoved(session: AuthSession): boolean {
+        return (
+            !!session.serviceAccountKeyId &&
+            !this._serviceAccountKeyIds.has(session.serviceAccountKeyId)
+        );
+    }
+
+    /**
+     * Creates a new service account.
+     *
+     * Service accounts are regular users. They never have a system role, so they can only access the data that
+     * they have been given permission to (e.g. by being added as a member of a studio).
+     *
+     * This method does not do any authorization checks.
+     * Callers must verify that the request was made by the given service before calling it (see ServiceAccountController).
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async createServiceAccount(
+        request: CreateServiceAccountRequest
+    ): Promise<CreateServiceAccountResult> {
+        try {
+            if (
+                typeof request.serviceId !== 'string' ||
+                request.serviceId === ''
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The serviceId must be a non-empty string.',
+                };
+            }
+            if (typeof request.name !== 'string' || request.name === '') {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The name must be a non-empty string.',
+                };
+            }
+
+            const newUser: AuthUser = {
+                id: uuid(),
+                name: request.name,
+                email: null,
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                isServiceAccount: true,
+                serviceAccountServiceId: request.serviceId,
+            };
+
+            const result = await this._store.saveNewUser(newUser);
+            if (result.success === false) {
+                return result;
+            }
+
+            return {
+                success: true,
+                userId: newUser.id,
+            };
+        } catch (err) {
+            const span = trace.getActiveSpan();
+            span?.recordException(err);
+            span?.setStatus({ code: SpanStatusCode.ERROR });
+
+            console.error(
+                '[AuthController] Error occurred while creating service account',
+                err
+            );
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage: 'A server error occurred.',
+            };
+        }
+    }
+
+    /**
+     * Issues a short-lived, revocable session for the given service account.
+     *
+     * This method checks that the user is a service account that belongs to the given service, but it does not
+     * verify that the request was made by that service.
+     * Callers must verify that before calling it (see ServiceAccountController).
+     *
+     * @param request The request.
+     */
+    @traced(TRACE_NAME)
+    async issueServiceAccountSession(
+        request: IssueServiceAccountSessionRequest
+    ): Promise<IssueServiceAccountSessionResult> {
+        try {
+            if (
+                typeof request.serviceId !== 'string' ||
+                request.serviceId === '' ||
+                typeof request.keyId !== 'string' ||
+                request.keyId === ''
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The serviceId and keyId must be non-empty strings.',
+                };
+            }
+            if (
+                typeof request.lifetimeMs !== 'number' ||
+                !Number.isFinite(request.lifetimeMs) ||
+                request.lifetimeMs <= 0
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The lifetimeMs must be a positive number.',
+                };
+            }
+
+            const user =
+                typeof request.userId === 'string' && request.userId !== ''
+                    ? await this._store.findUser(request.userId)
+                    : null;
+
+            if (
+                !user ||
+                user.isServiceAccount !== true ||
+                user.serviceAccountServiceId !== request.serviceId
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to issue a session for this user.',
+                };
+            }
+
+            if (user.banTimeMs > 0) {
+                return {
+                    success: false,
+                    errorCode: 'user_is_banned',
+                    errorMessage: 'The user has been banned.',
+                    banReason: user.banReason,
+                };
+            }
+
+            const { info } = await this._issueSession({
+                userId: user.id,
+                lifetimeMs: request.lifetimeMs,
+                ipAddress: request.ipAddress,
+                revocable: true,
+                serviceAccountKeyId: request.keyId,
+            });
+
+            return {
+                success: true,
+                userId: info.userId,
+                sessionKey: info.sessionKey,
+                connectionKey: info.connectionKey,
+                expireTimeMs: info.expireTimeMs as number,
+            };
+        } catch (err) {
+            const span = trace.getActiveSpan();
+            span?.recordException(err);
+            span?.setStatus({ code: SpanStatusCode.ERROR });
+
+            console.error(
+                '[AuthController] Error occurred while issuing a service account session',
+                err
+            );
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage: 'A server error occurred.',
+            };
+        }
     }
 
     @traced(TRACE_NAME)
@@ -413,6 +626,137 @@ export class AuthController {
         return hashHighEntropyPasswordWithSalt(sessionSecret, sessionId);
     }
 
+    /**
+     * Gets the custom login email that should be sent for the given studio, and the studio's email server that it should be sent through.
+     * Returns null if the default email should be sent instead. That is the case if:
+     * - the studio has no custom login email,
+     * - the studio's subscription doesn't allow custom emails,
+     * - the studio's subscription requires a custom email server (the default) and the studio doesn't have one,
+     * - or an error occurs.
+     * @param studioId The ID of the studio that the user is logging into.
+     * @param address The email address that the code is being sent to.
+     * @param code The login code.
+     */
+    private async _getCustomLoginEmail(
+        studioId: string,
+        address: string,
+        code: string
+    ): Promise<{
+        email: AuthMessengerEmailContent;
+        server: StudioEmailServerConfig | null;
+    } | null> {
+        try {
+            const studio = await this._records.getStudioById(studioId);
+            const template = studio?.comIdConfig?.loginEmail;
+            if (!template) {
+                return null;
+            }
+
+            const config = await this._config.getSubscriptionConfiguration();
+            const features = getComIdFeatures(
+                config,
+                studio.subscriptionStatus,
+                studio.subscriptionId,
+                studio.subscriptionPeriodStartMs,
+                studio.subscriptionPeriodEndMs
+            );
+            if (!features.allowed || features.allowCustomEmails !== true) {
+                console.log(
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because custom emails are not allowed.`
+                );
+                return null;
+            }
+
+            const server = this._customEmailSender
+                ? await this._records.getStudioEmailServerConfig(studio.id)
+                : null;
+            const requireServer = features.requireCustomEmailServer ?? true;
+            if (!server && requireServer) {
+                console.log(
+                    `[AuthController] [requestLogin] Ignoring custom login email for studio (${studio.id}) because the studio does not have an email server.`
+                );
+                return null;
+            }
+
+            const email = renderLoginEmail(template, {
+                code,
+                address,
+                comId: studio.comId ?? '',
+                studioName: studio.displayName ?? '',
+                expiresInMinutes: String(
+                    Math.round(LOGIN_REQUEST_LIFETIME_MS / 60_000)
+                ),
+            });
+
+            return {
+                email,
+                server,
+            };
+        } catch (err) {
+            console.error(
+                `[AuthController] [requestLogin] Failed to get the custom login email for studio (${studioId}). Sending the default email instead.`,
+                err
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Sends the given login code to the given address.
+     * Uses the studio's custom login email and email server when they are available,
+     * and falls back to the default email if the studio's email server fails.
+     * @param address The address that the code should be sent to.
+     * @param addressType The type of the address.
+     * @param code The login code.
+     * @param loginStudioId The ID of the studio that the user is logging into.
+     */
+    private async _sendLoginCode(
+        address: string,
+        addressType: AddressType,
+        code: string,
+        loginStudioId: string | null | undefined
+    ): Promise<SendCodeResult> {
+        const custom =
+            addressType === 'email' && loginStudioId
+                ? await this._getCustomLoginEmail(loginStudioId, address, code)
+                : null;
+
+        if (!custom) {
+            return await this._messenger.sendCode(address, addressType, code);
+        }
+
+        if (!custom.server) {
+            return await this._messenger.sendCode(address, addressType, code, {
+                email: custom.email,
+            });
+        }
+
+        try {
+            const result = await this._customEmailSender.sendEmail(
+                custom.server,
+                {
+                    to: address,
+                    ...custom.email,
+                }
+            );
+            if (result.success === true) {
+                return {
+                    success: true,
+                };
+            }
+            console.error(
+                `[AuthController] [requestLogin] Failed to send the login email through the email server for studio (${loginStudioId}): ${result.errorCode}: ${result.errorMessage}. Sending the default email instead.`
+            );
+        } catch (err) {
+            console.error(
+                `[AuthController] [requestLogin] Failed to send the login email through the email server for studio (${loginStudioId}). Sending the default email instead.`,
+                err
+            );
+        }
+
+        return await this._messenger.sendCode(address, addressType, code);
+    }
+
     @traced(TRACE_NAME)
     async requestLogin(request: LoginRequest): Promise<LoginRequestResult> {
         if (typeof request.address !== 'string' || request.address === '') {
@@ -509,17 +853,55 @@ export class AuthController {
                 );
                 loginStudioId = studio.id;
             } else if (request.customDomain) {
-                const customDomain =
-                    await this._records.getVerifiedCustomDomainByName(
-                        request.customDomain
-                    );
+                const domainName = normalizeDomainName(request.customDomain);
+                const customDomain = domainName
+                    ? await this._records.getVerifiedCustomDomainByName(
+                          domainName
+                      )
+                    : null;
 
+                // Unverified custom domains are rejected unless the client explicitly opts out,
+                // so that logins never silently land in the wrong user pool.
+                const strictCustomDomain = request.strictCustomDomain ?? true;
+                if (!customDomain && strictCustomDomain) {
+                    return {
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage:
+                            'The specified custom domain was not found.',
+                    };
+                }
+
+                // Only reached for unverified domains when strictCustomDomain is false.
+                // The auth site does this because it sends the referrer's hostname as the custom domain,
+                // which usually isn't a custom domain.
                 if (customDomain) {
                     console.log(
                         `[AuthController] [requestLogin] Logging into studio (${customDomain.studioId}) for custom domain: ${request.customDomain}.`
                     );
                     loginStudioId = customDomain.studioId;
                 }
+            }
+
+            if (request.originStudioId) {
+                if (
+                    (request.loginStudioId ||
+                        request.comId ||
+                        request.customDomain) &&
+                    loginStudioId !== request.originStudioId
+                ) {
+                    console.log(
+                        `[AuthController] [requestLogin] Login rejected because the requested studio (${loginStudioId}) does not match the studio (${request.originStudioId}) that owns the request's custom domain.`
+                    );
+                    return {
+                        success: false,
+                        errorCode: 'invalid_origin',
+                        errorMessage:
+                            'Logins from this domain can only be made for the comID that owns it.',
+                    };
+                }
+
+                loginStudioId = request.originStudioId;
             }
 
             let user = await this._store.findUserByAddress(
@@ -593,10 +975,11 @@ export class AuthController {
                 completedTimeMs: null,
                 ipAddress: request.ipAddress,
             };
-            const result = await this._messenger.sendCode(
+            const result = await this._sendLoginCode(
                 loginRequest.address,
                 loginRequest.addressType,
-                code
+                code,
+                loginStudioId
             );
 
             if (result.success === true) {
@@ -805,6 +1188,20 @@ export class AuthController {
                 };
             }
 
+            if (
+                request.originStudioId &&
+                user.loginStudioId !== request.originStudioId
+            ) {
+                console.log(
+                    `[AuthController] [completeLogin] Login rejected because the user's studio (${user.loginStudioId}) does not match the studio (${request.originStudioId}) that owns the request's custom domain.`
+                );
+                return {
+                    success: false,
+                    errorCode: 'invalid_request',
+                    errorMessage: INVALID_REQUEST_ERROR_MESSAGE,
+                };
+            }
+
             const { info } = await this._issueSession({
                 userId: loginRequest.userId,
                 lifetimeMs: SESSION_LIFETIME_MS,
@@ -841,6 +1238,24 @@ export class AuthController {
             let providerId: string;
             let providerConfig: OpenIDProviderConfiguration = null;
 
+            if (
+                request.provider === PRIVO_OPEN_ID_PROVIDER ||
+                request.provider === PRIVO2_OPEN_ID_PROVIDER
+            ) {
+                const config = await this._config.getPrivoConfiguration();
+                if (
+                    config?.loginProvider &&
+                    config.loginProvider !== 'both' &&
+                    config.loginProvider !== request.provider
+                ) {
+                    return {
+                        success: false,
+                        errorCode: 'not_supported',
+                        errorMessage: 'This sign-in provider is disabled.',
+                    };
+                }
+            }
+
             if (request.provider === PRIVO_OPEN_ID_PROVIDER) {
                 if (!this._privoClient) {
                     return {
@@ -863,6 +1278,17 @@ export class AuthController {
                 }
 
                 providerId = PRIVO_OPEN_ID_PROVIDER;
+            } else if (request.provider === PRIVO2_OPEN_ID_PROVIDER) {
+                providerConfig =
+                    await this._privo2Client?.getOpenIDConfiguration();
+                if (!providerConfig || !this._genericOpenIDClient) {
+                    return {
+                        success: false,
+                        errorCode: 'not_supported',
+                        errorMessage: 'PRIVO2 is not supported on this server.',
+                    };
+                }
+                providerId = PRIVO2_OPEN_ID_PROVIDER;
             } else {
                 const openIdConfig =
                     await this._config.getOpenIDConfiguration();
@@ -895,10 +1321,12 @@ export class AuthController {
                     };
                 }
             } else if (request.customDomain) {
-                const customDomain =
-                    await this._records.getVerifiedCustomDomainByName(
-                        request.customDomain
-                    );
+                const domainName = normalizeDomainName(request.customDomain);
+                const customDomain = domainName
+                    ? await this._records.getVerifiedCustomDomainByName(
+                          domainName
+                      )
+                    : null;
 
                 if (customDomain) {
                     loginStudio = customDomain.studio;
@@ -1019,6 +1447,17 @@ export class AuthController {
                             'Privo features are not supported on this server.',
                     };
                 }
+            } else if (loginRequest.provider === PRIVO2_OPEN_ID_PROVIDER) {
+                if (
+                    !this._genericOpenIDClient ||
+                    !(await this._privo2Client?.getOpenIDConfiguration())
+                ) {
+                    return {
+                        success: false,
+                        errorCode: 'not_supported',
+                        errorMessage: 'PRIVO2 is not supported on this server.',
+                    };
+                }
             } else {
                 const openIdConfig =
                     await this._config.getOpenIDConfiguration();
@@ -1133,6 +1572,13 @@ export class AuthController {
                 );
             }
 
+            if (loginRequest.provider === PRIVO2_OPEN_ID_PROVIDER) {
+                return await this._completePrivo2OpenIDLogin(
+                    loginRequest,
+                    request
+                );
+            }
+
             return await this._completeGenericOpenIDLogin(
                 loginRequest,
                 request
@@ -1150,6 +1596,401 @@ export class AuthController {
                 success: false,
                 errorCode: 'server_error',
                 errorMessage: 'A server error occurred.',
+            };
+        }
+    }
+
+    private async _completePrivo2OpenIDLogin(
+        loginRequest: AuthOpenIDLoginRequest,
+        request: CompleteOpenIDLoginRequest
+    ): Promise<CompleteOpenIDLoginResult> {
+        const config = await this._privo2Client?.getOpenIDConfiguration();
+        if (
+            !config ||
+            !this._genericOpenIDClient ||
+            loginRequest.loginStudioId
+        ) {
+            return {
+                success: false,
+                errorCode: 'not_supported',
+                errorMessage: 'PRIVO2 is not supported for this login.',
+            };
+        }
+        const result =
+            await this._genericOpenIDClient.processAuthorizationCallback(
+                config,
+                {
+                    code: loginRequest.authorizationCode,
+                    state: loginRequest.state,
+                    codeVerifier: loginRequest.codeVerifier,
+                    nonce: loginRequest.nonce,
+                    redirectUrl: loginRequest.redirectUrl,
+                }
+            );
+        // Match only this provider's principal. Never link by email or legacy SID.
+        const user = await this._store.findUserByPrivo2ServiceId(
+            result.userInfo.sub
+        );
+        if (!user || user.loginStudioId) {
+            return {
+                success: false,
+                errorCode: 'invalid_request',
+                errorMessage: INVALID_REQUEST_ERROR_MESSAGE,
+            };
+        }
+        const account = await this._privo2Client.getAccount(
+            user.privo2ServiceId
+        );
+        if (
+            account.sub !== user.privo2ServiceId ||
+            !(await this._privo2Client.isAccountApproved(account))
+        ) {
+            return {
+                success: false,
+                errorCode: 'invalid_request',
+                errorMessage: 'Account consent is required before signing in.',
+            };
+        }
+        await this._store.saveUser({
+            ...user,
+            privacyFeatures: await this._privo2Client.getPrivacyFeatures(
+                account
+            ),
+        });
+        const { info } = await this._issueSession({
+            userId: user.id,
+            lifetimeMs: SESSION_LIFETIME_MS,
+            oidRequestId: loginRequest.requestId,
+            oidAccessToken: result.accessToken,
+            oidRefreshToken: result.refreshToken,
+            oidIdToken: result.idToken,
+            oidScope: loginRequest.scope,
+            oidTokenType: result.tokenType,
+            oidExpiresAtMs: Date.now() + result.expiresIn * 1000,
+            oidProvider: PRIVO2_OPEN_ID_PROVIDER,
+            ipAddress: request.ipAddress,
+        });
+        return { success: true, ...info };
+    }
+
+    private async _requestPrivo2SignUp(
+        request: PrivoSignUpRequest,
+        years: number,
+        ageOfConsent: number
+    ): Promise<PrivoSignUpRequestResult> {
+        const config = await this._privo2Client?.getConfiguration();
+        if (!config)
+            return {
+                success: false,
+                errorCode: 'not_supported',
+                errorMessage: 'PRIVO2 is not enabled.',
+            };
+        if (!Number.isFinite(years))
+            return {
+                success: false,
+                errorCode: 'unacceptable_request',
+                errorMessage: 'A valid date of birth is required.',
+            };
+        const minor = years < ageOfConsent;
+        if (minor && !request.parentEmail)
+            return {
+                success: false,
+                errorCode: 'parent_email_required',
+                errorMessage: 'A parent email is required to sign up a child.',
+            };
+        if (!minor && !request.email)
+            return {
+                success: false,
+                errorCode: 'unacceptable_request',
+                errorMessage: 'An email is required to sign up an adult.',
+            };
+        const client = await this._privo2Client.getClient();
+        const id = uuid();
+        let consent;
+        try {
+            consent = await client.createConsentRequest({
+                principal: {
+                    eid: id,
+                    birthdate: DateTime.fromJSDate(request.dateOfBirth, {
+                        zone: 'utc',
+                    }).toFormat('yyyyMMdd'),
+                    birthdate_precision: 'yyyymmdd',
+                    given_name: request.name,
+                    display_name: request.displayName,
+                    email: request.email || undefined,
+                },
+                granter: minor
+                    ? { email: request.parentEmail }
+                    : { eid: id, email: request.email },
+                features: [...new Set(Object.values(config.featureIds))],
+            });
+        } catch (error) {
+            if (error instanceof Privo2ApiError && error.status === 470) {
+                console.warn('[AuthController] PRIVO2 registration rejected.', {
+                    status: error.status,
+                    serviceCode: error.serviceCode,
+                });
+                return {
+                    success: false,
+                    errorCode:
+                        error.serviceCode === 915
+                            ? 'invalid_display_name'
+                            : 'unacceptable_request',
+                    errorMessage:
+                        'PRIVO could not accept the registration details.',
+                };
+            }
+            throw error;
+        }
+        const user: AuthUser = {
+            id,
+            email: null,
+            phoneNumber: null,
+            name: null,
+            allSessionRevokeTimeMs: null,
+            currentLoginRequestId: null,
+            privo2ServiceId: consent.principal_identifiers.sid,
+            privo2GranterServiceId: consent.granter_identifiers.sid,
+            privo2ConsentId: consent.consent_identifier,
+            // Registration is not evidence that consent has been granted.
+            privacyFeatures: {
+                publishData: false,
+                allowPublicData: false,
+                allowPublicInsts: false,
+                allowAI: false,
+            },
+        };
+        // The unique PRIVO2 SID constraint prevents a registration replay from
+        // claiming an existing account, including concurrent registrations.
+        const saved = await this._store.saveNewUser(user);
+        if (!saved.success)
+            return {
+                success: false,
+                errorCode: 'unacceptable_request',
+                errorMessage:
+                    'The account could not be registered. Please sign in if you already have an account.',
+            };
+        const { info } = await this._issueSession({
+            userId: id,
+            lifetimeMs: SESSION_LIFETIME_MS,
+            ipAddress: request.ipAddress,
+        });
+        // Persist all consent IDs before calling the separate identity service.
+        // A failed credential request can be retried with the same local session.
+        try {
+            const setup = await client.createCredentialSetup(
+                user.privo2ServiceId,
+                config.credentialRedirectUri
+            );
+            return {
+                success: true,
+                ...info,
+                updatePasswordUrl: setup.url,
+                privoProvider: 'privo2',
+            };
+        } catch {
+            return {
+                success: true,
+                ...info,
+                updatePasswordUrl: null,
+                credentialSetupPending: true,
+                privoProvider: 'privo2',
+            };
+        }
+    }
+
+    async requestPrivo2CredentialSetup(sessionKey: string): Promise<
+        | { success: true; url: string }
+        | {
+              success: false;
+              errorCode: 'invalid_key' | 'not_supported' | 'server_error';
+              errorMessage: string;
+          }
+    > {
+        try {
+            const validation = await this.validateSessionKey(sessionKey);
+            if (!validation.success)
+                return {
+                    success: false,
+                    errorCode: 'invalid_key',
+                    errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                };
+            const user = await this._store.findUser(validation.userId);
+            const config = await this._privo2Client?.getConfiguration();
+            if (!user?.privo2ServiceId || !config)
+                return {
+                    success: false,
+                    errorCode: 'not_supported',
+                    errorMessage: 'PRIVO2 credential setup is unavailable.',
+                };
+            const result = await (
+                await this._privo2Client.getClient()
+            ).createCredentialSetup(
+                user.privo2ServiceId,
+                config.credentialRedirectUri
+            );
+            return { success: true, url: result.url };
+        } catch {
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage:
+                    'Credential setup could not be started. Please try again.',
+            };
+        }
+    }
+
+    async handlePrivo2Webhook(
+        secret: string,
+        body: unknown
+    ): Promise<
+        | { success: true }
+        | {
+              success: false;
+              errorCode:
+                  | 'not_authorized'
+                  | 'unacceptable_request'
+                  | 'server_error';
+              errorMessage: string;
+          }
+    > {
+        if (!(await this._privo2Client?.verifyWebhookSecret(secret))) {
+            console.log(
+                '[AuthController] PRIVO2 webhook',
+                JSON.stringify({
+                    timestamp: new Date().toISOString(),
+                    outcome: 'rejected',
+                    reason: 'invalid_credentials',
+                })
+            );
+            return {
+                success: false,
+                errorCode: 'not_authorized',
+                errorMessage: 'Invalid webhook credentials.',
+            };
+        }
+        const parsed = z
+            .object({
+                id: z.string().min(1),
+                sid: z.string().min(1),
+                event_types: z.array(z.string()).min(1),
+            })
+            .safeParse(body);
+        if (!parsed.success) {
+            console.log(
+                '[AuthController] PRIVO2 webhook',
+                JSON.stringify({
+                    timestamp: new Date().toISOString(),
+                    outcome: 'rejected',
+                    reason: 'invalid_payload',
+                })
+            );
+            return {
+                success: false,
+                errorCode: 'unacceptable_request',
+                errorMessage: 'Invalid webhook payload.',
+            };
+        }
+        // Log correlation metadata only, never the secret or profile payload.
+        const logWebhook = (outcome: string, details: object = {}) => {
+            console.log(
+                '[AuthController] PRIVO2 webhook',
+                JSON.stringify({
+                    timestamp: new Date().toISOString(),
+                    eventId: parsed.data.id.slice(0, 256),
+                    eventTypes: parsed.data.event_types
+                        .slice(0, 32)
+                        .map((type) => type.slice(0, 128)),
+                    outcome,
+                    ...details,
+                })
+            );
+        };
+        logWebhook('received');
+        try {
+            const user = await this._store.findUserByPrivo2ServiceId(
+                parsed.data.sid
+            );
+            if (!user) {
+                logWebhook('ignored', { reason: 'account_not_found' });
+                return { success: true };
+            }
+            logWebhook('account_matched', { userId: user.id });
+            let privacyFeatures: PrivacyFeatures;
+            let revokeSessions = false;
+            try {
+                // Refresh authoritative state instead of trusting event ordering
+                // or permission claims in the webhook body. Replays are harmless.
+                const account = await this._privo2Client.getAccount(
+                    user.privo2ServiceId
+                );
+                const approved = await this._privo2Client.isAccountApproved(
+                    account
+                );
+                const config = await this._privo2Client.getConfiguration();
+                const state = account.features.find(
+                    (f) => f.feature_identifier === config.featureIds.account
+                )?.state;
+                // A pending consent notice must not revoke the session needed
+                // to finish credential setup. Revocations still invalidate it.
+                revokeSessions =
+                    !approved &&
+                    ((!!state && state !== 'pending') ||
+                        Object.values(user.privacyFeatures ?? {}).some(
+                            Boolean
+                        ));
+                privacyFeatures = await this._privo2Client.getPrivacyFeatures(
+                    account
+                );
+            } catch (error) {
+                if (
+                    !parsed.data.event_types.includes(
+                        'service_account_deleted'
+                    ) ||
+                    !(error instanceof Privo2ApiError) ||
+                    !(error.status === 404 || error.serviceCode === 544)
+                )
+                    throw error;
+                revokeSessions = true;
+                privacyFeatures = {
+                    publishData: false,
+                    allowPublicData: false,
+                    allowPublicInsts: false,
+                    allowAI: false,
+                };
+            }
+            await this._store.saveUser({ ...user, privacyFeatures });
+            if (revokeSessions)
+                await this._store.setRevokeAllSessionsTimeForUser(
+                    user.id,
+                    Date.now()
+                );
+            logWebhook('processed', {
+                userId: user.id,
+                permissionsChanged: (
+                    Object.keys(privacyFeatures) as (keyof PrivacyFeatures)[]
+                ).some(
+                    (key) =>
+                        privacyFeatures[key] !== user.privacyFeatures?.[key]
+                ),
+                sessionsRevoked: revokeSessions,
+            });
+            return { success: true };
+        } catch (error) {
+            logWebhook(
+                'failed',
+                error instanceof Privo2ApiError
+                    ? {
+                          status: error.status,
+                          serviceCode: error.serviceCode,
+                      }
+                    : {}
+            );
+            return {
+                success: false,
+                errorCode: 'server_error',
+                errorMessage:
+                    'Unable to refresh PRIVO2 consent. Retry the webhook.',
             };
         }
     }
@@ -1215,6 +2056,14 @@ export class AuthController {
             console.log(
                 '[AuthController] [completeOpenIDLogin] Could not find user.'
             );
+            return {
+                success: false,
+                errorCode: 'invalid_request',
+                errorMessage: INVALID_REQUEST_ERROR_MESSAGE,
+            };
+        }
+
+        if (user.privo2ServiceId) {
             return {
                 success: false,
                 errorCode: 'invalid_request',
@@ -1509,8 +2358,10 @@ export class AuthController {
     async listOpenIDProviders(): Promise<ListOpenIDProvidersResult> {
         try {
             const providers: OpenIDProviderInfo[] = [];
+            const loginProvider = (await this._config.getPrivoConfiguration())
+                ?.loginProvider;
 
-            if (this._privoClient) {
+            if (this._privoClient && loginProvider !== 'privo2') {
                 const privoConfig = await this._config.getPrivoConfiguration();
                 if (privoConfig) {
                     providers.push({
@@ -1520,10 +2371,26 @@ export class AuthController {
                 }
             }
 
+            if (
+                loginProvider !== 'privo' &&
+                this._genericOpenIDClient &&
+                (await this._privo2Client?.getConfiguration())
+            ) {
+                providers.push({
+                    id: PRIVO2_OPEN_ID_PROVIDER,
+                    name: 'PRIVO iD',
+                });
+            }
+
             if (this._genericOpenIDClient) {
                 const openIdConfig =
                     await this._config.getOpenIDConfiguration();
                 for (const provider of openIdConfig?.providers ?? []) {
+                    if (
+                        provider.id === PRIVO2_OPEN_ID_PROVIDER ||
+                        provider.id === PRIVO_OPEN_ID_PROVIDER
+                    )
+                        continue;
                     providers.push({
                         id: provider.id,
                         name: provider.name,
@@ -1622,6 +2489,14 @@ export class AuthController {
                     errorMessage:
                         'The given date of birth cannot be in the future.',
                 };
+            }
+
+            if (config.registrationProvider === 'privo2') {
+                return await this._requestPrivo2SignUp(
+                    request,
+                    years,
+                    config.ageOfConsent
+                );
             }
 
             let privacyFeatures: PrivacyFeatures;
@@ -1791,6 +2666,15 @@ export class AuthController {
                     errorCode: 'not_logged_in',
                     errorMessage:
                         'You need to be logged in for the operation to work.',
+                };
+            }
+
+            if (user.isServiceAccount) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service accounts cannot register WebAuthn authenticators.',
                 };
             }
 
@@ -2349,6 +3233,17 @@ export class AuthController {
                 };
             }
 
+            if (this._isServiceAccountKeyRemoved(session)) {
+                console.log(
+                    '[AuthController] [validateSessionKey] Session was issued with a service account key that is no longer configured.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'invalid_key',
+                    errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                };
+            }
+
             const userInfo = await this._store.findUser(userId);
 
             if (!userInfo) {
@@ -2397,7 +3292,11 @@ export class AuthController {
                 subscriptionId: subscriptionId ?? undefined,
                 subscriptionTier: subscriptionTier ?? undefined,
                 privacyFeatures: userInfo.privacyFeatures,
-                role: userInfo.role,
+                // Service accounts never have a system role.
+                role: userInfo.isServiceAccount ? 'none' : userInfo.role,
+                ...(userInfo.isServiceAccount
+                    ? { isServiceAccount: true }
+                    : {}),
             };
         } catch (err) {
             const span = trace.getActiveSpan();
@@ -2501,6 +3400,17 @@ export class AuthController {
                     success: false,
                     errorCode: 'session_expired',
                     errorMessage: 'The session has expired.',
+                };
+            }
+
+            if (this._isServiceAccountKeyRemoved(session)) {
+                console.log(
+                    '[AuthController] [validateConnectionToken] Session was issued with a service account key that is no longer configured.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'invalid_token',
+                    errorMessage: INVALID_TOKEN_ERROR_MESSAGE,
                 };
             }
 
@@ -2658,6 +3568,15 @@ export class AuthController {
                 );
             }
 
+            if (
+                session.oidProvider === PRIVO2_OPEN_ID_PROVIDER &&
+                session.oidIdToken
+            ) {
+                logoutUrl = await this._privo2Client?.generateLogoutUrl(
+                    session.oidIdToken
+                );
+            }
+
             return {
                 success: true,
                 logoutUrl,
@@ -2805,6 +3724,18 @@ export class AuthController {
                     success: false,
                     errorCode: 'invalid_key',
                     errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                };
+            }
+
+            if (keyResult.isServiceAccount || session.serviceAccountKeyId) {
+                console.log(
+                    '[AuthController] [replaceSession] Service account sessions cannot be replaced.'
+                );
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service account sessions cannot be replaced. Use issueServiceAccountSession to get a new session.',
                 };
             }
 
@@ -3055,6 +3986,23 @@ export class AuthController {
         let email: string = user.email;
         let name: string = user.name;
         const privoConfig = await this._config.getPrivoConfiguration();
+        if (user.privo2ServiceId) {
+            if (!this._privo2Client) throw new Error('PRIVO2 is unavailable.');
+            const account = await this._privo2Client.getAccount(
+                user.privo2ServiceId
+            );
+            privacyFeatures = await this._privo2Client.getPrivacyFeatures(
+                account
+            );
+            await this._store.saveUser({ ...user, privacyFeatures });
+            return {
+                privacyFeatures,
+                displayName:
+                    account.preferred_username ?? account.display_name ?? null,
+                email: account.email ?? null,
+                name: account.given_name ?? null,
+            };
+        }
         if (privoConfig && user.privoServiceId) {
             const userInfo = await this._privoClient.getUserInfo(
                 user.privoServiceId
@@ -3136,6 +4084,14 @@ export class AuthController {
                     result.privoServiceId
                 );
                 displayName = userInfo.displayName;
+            }
+
+            if (result.privo2ServiceId) {
+                const account = await this._privo2Client.getAccount(
+                    result.privo2ServiceId
+                );
+                displayName =
+                    account.preferred_username ?? account.display_name ?? null;
             }
 
             return {
@@ -3267,6 +4223,19 @@ export class AuthController {
                 );
             }
 
+            if (
+                user.isServiceAccount &&
+                (request.update.email !== undefined ||
+                    request.update.phoneNumber !== undefined)
+            ) {
+                return {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'Service accounts cannot have an email address or phone number.',
+                };
+            }
+
             const cleaned = cleanupObject({
                 name: request.update.name,
                 avatarUrl: request.update.avatarUrl,
@@ -3352,6 +4321,20 @@ export class AuthController {
                 throw new Error(
                     'Unable to find user even though a valid session key was presented!'
                 );
+            }
+
+            if (user.privo2ServiceId) {
+                if (!user.privo2ConsentId || !this._privo2Client) {
+                    return {
+                        success: false,
+                        errorCode: 'not_supported',
+                        errorMessage: 'PRIVO2 consent is unavailable.',
+                    };
+                }
+                await (
+                    await this._privo2Client.getClient()
+                ).resendConsentRequest(user.privo2ConsentId);
+                return { success: true };
             }
 
             if (!user.privoServiceId) {
@@ -3470,6 +4453,9 @@ export class AuthController {
 
             if (this._privoClient) {
                 const config = await this._config.getPrivoConfiguration();
+                if (config?.registrationProvider === 'privo2') {
+                    return { success: true, allowed: true };
+                }
                 if (config) {
                     const result = await this._privoClient.checkEmail(email);
                     const allowed = result.available && !result.profanity;
@@ -3526,6 +4512,12 @@ export class AuthController {
                 }
 
                 const config = await this._config.getPrivoConfiguration();
+                if (config?.registrationProvider === 'privo2') {
+                    return {
+                        success: true,
+                        allowed: displayName.trim().length > 0,
+                    };
+                }
                 if (config) {
                     const result = await this._privoClient.checkDisplayName(
                         displayName
@@ -4010,6 +5002,10 @@ export interface PrivoSignUpRequestSuccess extends AuthSessionInfo {
      * The URL that the user can be sent to in order to complete the sign up and set their password.
      */
     updatePasswordUrl: string;
+    /** The account exists, but hosted credential setup needs to be retried. */
+    credentialSetupPending?: boolean;
+    /** Identifies the credential setup flow presented to the user. */
+    privoProvider?: 'privo' | 'privo2';
 }
 
 export interface PrivoSignUpRequestFailure {
@@ -4090,6 +5086,111 @@ export interface CreateAccountFailure {
     issues?: ZodIssue[];
 }
 
+export interface CreateServiceAccountRequest {
+    /**
+     * The ID of the service that is creating the account.
+     * Must have been verified by the caller.
+     */
+    serviceId: string;
+
+    /**
+     * The display name of the account.
+     */
+    name: string;
+}
+
+export type CreateServiceAccountResult =
+    | CreateServiceAccountSuccess
+    | CreateServiceAccountFailure;
+
+export interface CreateServiceAccountSuccess {
+    success: true;
+
+    /**
+     * The ID of the service account that was created.
+     */
+    userId: string;
+}
+
+export interface CreateServiceAccountFailure {
+    success: false;
+    errorCode:
+        | 'unacceptable_request'
+        | NotSupportedError
+        | SaveNewUserFailure['errorCode']
+        | ServerError;
+    errorMessage: string;
+}
+
+export interface IssueServiceAccountSessionRequest {
+    /**
+     * The ID of the service account that the session should be issued for.
+     */
+    userId: string;
+
+    /**
+     * The ID of the service that is requesting the session.
+     * Must have been verified by the caller.
+     */
+    serviceId: string;
+
+    /**
+     * The ID of the key that the request was signed with.
+     * Must have been verified by the caller.
+     */
+    keyId: string;
+
+    /**
+     * The lifetime of the session in miliseconds.
+     */
+    lifetimeMs: number;
+
+    /**
+     * The IP address that the request was made from.
+     */
+    ipAddress: string | null;
+}
+
+export type IssueServiceAccountSessionResult =
+    | IssueServiceAccountSessionSuccess
+    | IssueServiceAccountSessionFailure;
+
+export interface IssueServiceAccountSessionSuccess {
+    success: true;
+
+    /**
+     * The ID of the service account.
+     */
+    userId: string;
+
+    /**
+     * The session key.
+     */
+    sessionKey: string;
+
+    /**
+     * The connection key.
+     */
+    connectionKey: string;
+
+    /**
+     * The unix time in miliseconds that the session expires at.
+     */
+    expireTimeMs: number;
+}
+
+export interface IssueServiceAccountSessionFailure {
+    success: false;
+    errorCode:
+        | 'unacceptable_request'
+        | 'user_is_banned'
+        | NotAuthorizedError
+        | NotSupportedError
+        | ServerError;
+    errorMessage: string;
+    banReason?: AuthUser['banReason'];
+}
+
 export interface LoginRequest {
     /**
      * The address that the login is for.
@@ -4122,8 +5223,25 @@ export interface LoginRequest {
      * The custom domain (i.e. hostname) that the login is for.
      *
      * If specified, then the hostname will be used to determine the studio/comID that the login is for.
+     * Hostnames that are not verified custom domains are rejected with a not_found error, unless strictCustomDomain is false.
      */
     customDomain?: string | null;
+
+    /**
+     * Whether the login should be rejected with a not_found error if customDomain is not a verified custom domain.
+     * Defaults to true.
+     * If false, then unverified custom domains are ignored and the login uses loginStudioId or the global user pool.
+     * Only use false when the custom domain is a guess (e.g. the referrer's hostname).
+     */
+    strictCustomDomain?: boolean | null;
+
+    /**
+     * The ID of the studio that owns the verified custom domain that the request was sent from.
+     *
+     * If specified, then the login always goes to this studio's user pool, and the login is rejected if
+     * loginStudioId, comId or customDomain refer to a different studio.
+     */
+    originStudioId?: string | null;
 }
 
 export type LoginRequestResult = LoginRequestSuccess | LoginRequestFailure;
@@ -4177,6 +5295,7 @@ export interface LoginRequestFailure {
         | 'address_type_not_supported'
         | 'user_is_banned'
         | 'not_found'
+        | 'invalid_origin'
         | ServerError;
 
     /**
@@ -4210,6 +5329,13 @@ export interface CompleteLoginRequest {
      * The IP address that the request is coming from.
      */
     ipAddress: string;
+
+    /**
+     * The ID of the studio that owns the verified custom domain that the request was sent from.
+     *
+     * If specified, then only logins for users in this studio's user pool can be completed.
+     */
+    originStudioId?: string | null;
 }
 
 export type CompleteLoginResult = CompleteLoginSuccess | CompleteLoginFailure;
@@ -4270,6 +5396,12 @@ export interface ValidateSessionKeySuccess {
      * The role of the user.
      */
     role?: UserRole;
+
+    /**
+     * Whether the user is a service account.
+     * Only included when true.
+     */
+    isServiceAccount?: boolean;
 }
 
 export interface ValidateSessionKeyFailure {
@@ -4535,6 +5667,7 @@ export interface ReplaceSessionFailure {
     errorCode:
         | 'unacceptable_session_key'
         | 'unacceptable_ip_address'
+        | NotAuthorizedError
         | ValidateSessionKeyFailure['errorCode']
         | ServerError;
     errorMessage: string;
@@ -4733,6 +5866,7 @@ export interface UpdateUserInfoFailure {
     errorCode:
         | 'unacceptable_user_id'
         | 'unacceptable_update'
+        | NotAuthorizedError
         | ValidateSessionKeyFailure['errorCode']
         | ServerError;
     errorMessage: string;
@@ -4848,6 +5982,7 @@ export interface RequestWebAuthnRegistrationFailure {
         | ServerError
         | NotLoggedInError
         | NotSupportedError
+        | NotAuthorizedError
         | 'invalid_origin';
     errorMessage: string;
 }

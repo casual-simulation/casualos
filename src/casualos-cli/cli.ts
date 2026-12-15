@@ -23,6 +23,13 @@ import { Mime } from 'mime';
 import { createRecordsClient } from '@casual-simulation/aux-records/RecordsClient';
 
 import { askForInputs, onState } from './schema';
+import {
+    formatServiceKeyInstructions,
+    generateServiceKey,
+    MIN_SERVICE_KEY_PASSPHRASE_LENGTH,
+    validateServiceKeyPassphrase,
+} from './service-key';
+import { getPublicKeyV1 } from '@casual-simulation/crypto';
 import repl from 'node:repl';
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -88,6 +95,7 @@ import path from 'path';
 import { readFile } from 'fs/promises';
 import { setupInfraCommands } from 'infra';
 import type { CliConfig } from './config';
+import { logoutSession } from './logout';
 import { z } from 'zod';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
@@ -154,9 +162,25 @@ program
     .description('Logout of the CasualOS API')
     .action(async () => {
         const opts = program.optsWithGlobals();
-        const endpoint = await getEndpoint(opts.endpoint);
-        saveSessionKey(endpoint, null);
-        console.log('Logged out!');
+        const client = await getClientWithoutSessionKey(opts, true);
+        const sessionKey = opts.sessionKey ?? getSessionKey(client.endpoint);
+        try {
+            const open = (await import('open')).default;
+            await logoutSession(
+                client,
+                sessionKey,
+                () => saveSessionKey(client.endpoint, null),
+                async (url) => {
+                    await open(url);
+                }
+            );
+            console.log('Logged out!');
+        } catch (err) {
+            console.error(
+                err instanceof Error ? err.message : 'Logout failed.'
+            );
+            process.exitCode = 1;
+        }
     });
 
 program
@@ -834,6 +858,116 @@ program
             console.error(result.error.toString());
             process.exit(1);
         }
+    });
+
+const serviceKey = program
+    .command('service-key')
+    .description(
+        'Manage the ed25519 keys that backend services use to sign service account requests.'
+    );
+
+serviceKey
+    .command('generate')
+    .option('--service-id <serviceId>', 'The ID of the service.')
+    .option(
+        '--key-id <keyId>',
+        'The ID of the key. Defaults to <serviceId>-<year>-<month>.'
+    )
+    .option(
+        '--passphrase-env <name>',
+        'The name of an environment variable that contains the passphrase. If omitted, then you will be asked for one.'
+    )
+    .description(
+        'Generate a keypair for a backend service. The private key stays with the service; only the public key goes in the CasualOS server config.'
+    )
+    .action(async (options) => {
+        let serviceId: string = options.serviceId;
+        if (!serviceId) {
+            const response = await prompts({
+                type: 'text',
+                name: 'serviceId',
+                message: 'Enter the ID of the service (e.g. "seed-bible").',
+                validate: (value: string) =>
+                    !!value && value.length <= 100
+                        ? true
+                        : 'The service ID must be 1-100 characters.',
+            });
+            serviceId = response.serviceId;
+        }
+        if (!serviceId) {
+            console.error('A service ID is required.');
+            process.exit(1);
+        }
+
+        const now = new Date();
+        const defaultKeyId = `${serviceId}-${now.getUTCFullYear()}-${String(
+            now.getUTCMonth() + 1
+        ).padStart(2, '0')}`;
+        const keyId: string = options.keyId ?? defaultKeyId;
+
+        let passphrase: string;
+        if (options.passphraseEnv) {
+            passphrase = process.env[options.passphraseEnv];
+        } else {
+            const response = await prompts([
+                {
+                    type: 'password',
+                    name: 'passphrase',
+                    message: `Enter a passphrase to encrypt the private key (at least ${MIN_SERVICE_KEY_PASSPHRASE_LENGTH} characters).`,
+                    validate: (value: string) =>
+                        validateServiceKeyPassphrase(value) ?? true,
+                },
+                {
+                    type: 'password',
+                    name: 'confirm',
+                    message: 'Enter the passphrase again.',
+                },
+            ]);
+            if (response.passphrase !== response.confirm) {
+                console.error('The passphrases do not match.');
+                process.exit(1);
+            }
+            passphrase = response.passphrase;
+        }
+
+        const error = validateServiceKeyPassphrase(passphrase);
+        if (error) {
+            console.error(error);
+            process.exit(1);
+        }
+
+        const key = generateServiceKey(passphrase);
+        console.log(formatServiceKeyInstructions(key, keyId, serviceId));
+    });
+
+serviceKey
+    .command('public-key')
+    .option(
+        '--keypair-env <name>',
+        'The name of an environment variable that contains the "vK1" keypair. If omitted, then you will be asked for it.'
+    )
+    .description(
+        'Print the "vPK1" public key of an existing "vK1" service keypair.'
+    )
+    .action(async (options) => {
+        let keypair: string;
+        if (options.keypairEnv) {
+            keypair = process.env[options.keypairEnv];
+        } else {
+            const response = await prompts({
+                type: 'password',
+                name: 'keypair',
+                message: 'Enter the "vK1" keypair.',
+            });
+            keypair = response.keypair;
+        }
+
+        const publicKey = getPublicKeyV1(keypair);
+        if (!publicKey) {
+            console.error('The keypair is not a valid "vK1" keypair.');
+            process.exit(1);
+        }
+        console.log(publicKey);
     });
 
 program
@@ -2108,7 +2242,27 @@ async function loginWithCode(
 }
 
 async function loginWithPrivo(client: ReturnType<typeof createRecordsClient>) {
-    const result = await client.requestPrivoLogin({});
+    const providers = await client.listOpenIDProviders();
+    let provider = 'privo';
+    if (providers.success) {
+        const choices = providers.providers.filter(
+            (p) => p.id === 'privo' || p.id === 'privo2'
+        );
+        if (choices.length > 1) {
+            const answer = await prompts({
+                type: 'select',
+                name: 'provider',
+                message: 'Choose your account sign-in service',
+                choices: choices.map((p) => ({ title: p.name, value: p.id })),
+            });
+            if (!answer.provider) return null;
+            provider = answer.provider;
+        } else if (choices.length === 1) provider = choices[0].id;
+    }
+    const result =
+        provider === 'privo'
+            ? await client.requestPrivoLogin({})
+            : await client.requestOpenIDLogin({ provider });
 
     if (result.success === false) {
         saveLoginResult(client, null);

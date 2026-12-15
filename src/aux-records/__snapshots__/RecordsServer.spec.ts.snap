@@ -110,6 +110,11 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "comId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
           "role": Object {
             "options": Array [
               Object {
@@ -536,7 +541,7 @@ Object {
         "type": "object",
       },
       "name": "completeLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -1061,6 +1066,25 @@ Object {
       },
       "name": "createRecordKey",
       "origins": "api",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -1753,6 +1777,22 @@ Object {
     Object {
       "http": Object {
         "method": "GET",
+        "path": "/api/v2/domains",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "hostname": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "getCustomDomain",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
         "path": "/api/v2/records/data",
       },
       "inputs": Object {
@@ -2321,6 +2361,18 @@ Object {
     },
     Object {
       "http": Object {
+        "method": "GET",
+        "path": "/api/v2/config/schema",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "getServerConfigSchema",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
         "method": "POST",
         "path": "/api/v2/stripe/login",
       },
@@ -2386,7 +2438,7 @@ Object {
         "type": "object",
       },
       "name": "getUserInfo",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -3788,6 +3840,41 @@ Object {
     },
     Object {
       "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
+        "path": "/api/v2/domains/tls-allowed",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "domain": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "isTlsCertificateAllowed",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
         "method": "GET",
         "path": "/api/v2/records/contract/invoices",
       },
@@ -4578,7 +4665,7 @@ Object {
         "type": "object",
       },
       "name": "listSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -6369,7 +6456,7 @@ Object {
         "path": "/api/v2/replaceSession",
       },
       "name": "replaceSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -6468,11 +6555,16 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "strictCustomDomain": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "boolean",
+          },
         },
         "type": "object",
       },
       "name": "requestLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -6514,6 +6606,18 @@ Object {
         "type": "object",
       },
       "name": "requestPrivacyFeaturesChange",
+      "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/privo2/credentials",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "requestPrivo2CredentialSetup",
       "origins": "account",
     },
     Object {
@@ -8213,7 +8317,7 @@ Object {
         "type": "object",
       },
       "name": "revokeAllSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -8322,7 +8426,7 @@ Object {
         "type": "object",
       },
       "name": "revokeSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -8655,6 +8759,16 @@ Object {
           "recordName": Object {
             "type": "string",
           },
+          "targetUserIds": Object {
+            "maxLength": 1000,
+            "minLength": 1,
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "type": "string",
+            },
+            "type": "array",
+          },
           "topic": Object {
             "nullable": true,
             "optional": true,
@@ -8694,6 +8808,21 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "schema": Object {},
+                    "type": "object",
+                  },
+                  "comIds": Object {
+                    "description": "Server-wide configuration for comIds. If omitted, then no comIds are reserved.",
+                    "optional": true,
+                    "schema": Object {
+                      "reservedComIds": Object {
+                        "description": "The list of comIds that cannot be automatically approved. Matching is case-insensitive.",
+                        "optional": true,
+                        "schema": Object {
+                          "type": "string",
+                        },
+                        "type": "array",
+                      },
+                    },
                     "type": "object",
                   },
                   "defaultFeatures": Object {
@@ -8934,8 +9063,18 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -8947,6 +9086,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -9722,8 +9866,18 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -9735,6 +9889,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -10668,8 +10827,18 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
+                                  "type": "boolean",
+                                },
+                                "autoApprove": Object {
+                                  "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                  "optional": true,
                                   "type": "boolean",
                                 },
                                 "maxDomains": Object {
@@ -10681,6 +10850,11 @@ Object {
                                   "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                   "optional": true,
                                   "type": "number",
+                                },
+                                "requireCustomEmailServer": Object {
+                                  "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                  "optional": true,
+                                  "type": "boolean",
                                 },
                               },
                               "type": "object",
@@ -11347,6 +11521,101 @@ Object {
                     "description": "The Privo API (aslo called the Gateway) URL.",
                     "type": "string",
                   },
+                  "loginProvider": Object {
+                    "description": "The allowed PRIVO sign-in provider. Omitted or both preserves the available provider chooser. Independent of registrationProvider.",
+                    "optional": true,
+                    "type": "enum",
+                    "values": Array [
+                      "privo",
+                      "privo2",
+                      "both",
+                    ],
+                  },
+                  "privo2": Object {
+                    "description": "PRIVO2 service configuration. Enable it to support PRIVO2 accounts alongside legacy PRIVO; registrationProvider controls new registrations.",
+                    "optional": true,
+                    "schema": Object {
+                      "authEndpoint": Object {
+                        "description": "The PRIVO2 identity service base URL.",
+                        "type": "string",
+                      },
+                      "clientId": Object {
+                        "description": "The PRIVO2 client ID.",
+                        "type": "string",
+                      },
+                      "clientSecret": Object {
+                        "description": "The PRIVO2 client secret.",
+                        "type": "string",
+                      },
+                      "consentEndpoint": Object {
+                        "description": "The PRIVO2 consent service base URL.",
+                        "type": "string",
+                      },
+                      "credentialRedirectUri": Object {
+                        "description": "The registered URL to return to after credential setup.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                      "enabled": Object {
+                        "description": "Whether PRIVO2 login and account operations are enabled. Defaults to false.",
+                        "optional": true,
+                        "type": "boolean",
+                      },
+                      "featureIds": Object {
+                        "description": "PRIVO2 feature identifiers. These are independent of legacy PRIVO feature IDs.",
+                        "optional": true,
+                        "schema": Object {
+                          "account": Object {
+                            "type": "string",
+                          },
+                          "buildAIEggs": Object {
+                            "type": "string",
+                          },
+                          "joinAndCollaborate": Object {
+                            "type": "string",
+                          },
+                          "projectDevelopment": Object {
+                            "type": "string",
+                          },
+                          "publishProjects": Object {
+                            "type": "string",
+                          },
+                        },
+                        "type": "object",
+                      },
+                      "redirectUri": Object {
+                        "description": "The registered OIDC callback URL.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                      "scope": Object {
+                        "defaultValue": "openid",
+                        "description": "The scopes requested for service access tokens.",
+                        "hasDefault": true,
+                        "type": "string",
+                      },
+                      "serviceIdentifier": Object {
+                        "description": "The PRIVO service identifier.",
+                        "type": "string",
+                      },
+                      "timeoutMs": Object {
+                        "defaultValue": 10000,
+                        "description": "The timeout in milliseconds for PRIVO2 HTTP requests.",
+                        "hasDefault": true,
+                        "type": "number",
+                      },
+                      "tokenEndpoint": Object {
+                        "description": "The client credentials token endpoint.",
+                        "type": "string",
+                      },
+                      "webhookSecret": Object {
+                        "description": "The secret sent in the x-privo2-key webhook header. Use separate values for INT and PROD.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                    },
+                    "type": "object",
+                  },
                   "publicEndpoint": Object {
                     "description": "The Privo Public API URL.",
                     "type": "string",
@@ -11354,6 +11623,15 @@ Object {
                   "redirectUri": Object {
                     "description": "The URI that Privo users should be redirected to after a login.",
                     "type": "string",
+                  },
+                  "registrationProvider": Object {
+                    "description": "The provider for new registrations. Defaults to privo. Existing accounts retain their provider.",
+                    "optional": true,
+                    "type": "enum",
+                    "values": Array [
+                      "privo",
+                      "privo2",
+                    ],
                   },
                   "roleIds": Object {
                     "schema": Object {
@@ -11826,6 +12104,12 @@ Object {
                       "delete inst",
                     ],
                   },
+                  "defaultMaxFrameRate": Object {
+                    "description": "The default maximum number of frames per second that the 3D portals should run at. Does not apply while in AR or VR. Can be overridden by setting the maxFrameRate tag on the configBot. If null, then the frame rate is limited only by the display refresh rate. Defaults to null.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "number",
+                  },
                   "disableCollaboration": Object {
                     "nullable": true,
                     "optional": true,
@@ -11938,6 +12222,12 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "type": "string",
+                  },
+                  "renderOnDemand": Object {
+                    "description": "Whether the 3D portals should only be rendered when something has changed. When enabled, the portals stop rendering frames while the scene is idle, which reduces GPU usage and power consumption. Defaults to false.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "boolean",
                   },
                   "requirePrivoLogin": Object {
                     "defaultValue": false,
@@ -12440,6 +12730,31 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
     },
     Object {
       "http": Object {
+        "method": "PUT",
+        "path": "/api/v2/studios/domains/appConfig",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "appConfig": Object {
+            "description": "The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.",
+            "nullable": true,
+            "optional": true,
+            "type": "record",
+            "valueSchema": Object {
+              "type": "any",
+            },
+          },
+          "customDomainId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "updateCustomDomainAppConfig",
+      "origins": "account",
+    },
+    Object {
+      "http": Object {
         "method": "POST",
         "path": "/api/v2/records/events",
       },
@@ -12524,11 +12839,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -12541,6 +12857,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                 ],
                 "type": "union",
               },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
             },
             "type": "object",
           },
@@ -12548,6 +12885,46 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
             "nullable": true,
             "optional": true,
             "type": "string",
+          },
+          "emailServerConfig": Object {
+            "description": "The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.",
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "fromAddress": Object {
+                "description": "The email address that emails are sent from.",
+                "type": "string",
+              },
+              "fromName": Object {
+                "description": "The display name that emails are sent from.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "host": Object {
+                "description": "The hostname of the SMTP server.",
+                "type": "string",
+              },
+              "password": Object {
+                "description": "The password that is used to log in to the SMTP server. If omitted, then the existing password is kept.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "port": Object {
+                "description": "The port of the SMTP server.",
+                "type": "number",
+              },
+              "secure": Object {
+                "description": "Whether to connect with TLS from the start (usually port 465). If false, the connection must be upgraded with STARTTLS before logging in.",
+                "type": "boolean",
+              },
+              "username": Object {
+                "description": "The username that is used to log in to the SMTP server.",
+                "type": "string",
+              },
+            },
+            "type": "object",
           },
           "humeConfig": Object {
             "nullable": true,
@@ -13049,6 +13426,11 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "comId": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "string",
+          },
           "role": Object {
             "options": Array [
               Object {
@@ -13475,7 +13857,7 @@ Object {
         "type": "object",
       },
       "name": "completeLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -14000,6 +14382,25 @@ Object {
       },
       "name": "createRecordKey",
       "origins": "api",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "name": Object {
+            "type": "string",
+          },
+          "requestId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "createServiceAccount",
+      "origins": true,
     },
     Object {
       "http": Object {
@@ -14692,6 +15093,22 @@ Object {
     Object {
       "http": Object {
         "method": "GET",
+        "path": "/api/v2/domains",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "hostname": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "getCustomDomain",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
         "path": "/api/v2/records/data",
       },
       "inputs": Object {
@@ -15260,6 +15677,18 @@ Object {
     },
     Object {
       "http": Object {
+        "method": "GET",
+        "path": "/api/v2/config/schema",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "getServerConfigSchema",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
         "method": "POST",
         "path": "/api/v2/stripe/login",
       },
@@ -15325,7 +15754,7 @@ Object {
         "type": "object",
       },
       "name": "getUserInfo",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -16727,6 +17156,41 @@ Object {
     },
     Object {
       "http": Object {
+        "method": "POST",
+        "path": "/api/v2/serviceAccounts/sessions",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "requestId": Object {
+            "type": "string",
+          },
+          "userId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "issueServiceAccountSession",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
+        "method": "GET",
+        "path": "/api/v2/domains/tls-allowed",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "domain": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "isTlsCertificateAllowed",
+      "origins": true,
+    },
+    Object {
+      "http": Object {
         "method": "GET",
         "path": "/api/v2/records/contract/invoices",
       },
@@ -17517,7 +17981,7 @@ Object {
         "type": "object",
       },
       "name": "listSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -19308,7 +19772,7 @@ Object {
         "path": "/api/v2/replaceSession",
       },
       "name": "replaceSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -19407,11 +19871,16 @@ Object {
             "optional": true,
             "type": "string",
           },
+          "strictCustomDomain": Object {
+            "nullable": true,
+            "optional": true,
+            "type": "boolean",
+          },
         },
         "type": "object",
       },
       "name": "requestLogin",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -19453,6 +19922,18 @@ Object {
         "type": "object",
       },
       "name": "requestPrivacyFeaturesChange",
+      "origins": "account",
+    },
+    Object {
+      "http": Object {
+        "method": "POST",
+        "path": "/api/v2/privo2/credentials",
+      },
+      "inputs": Object {
+        "schema": Object {},
+        "type": "object",
+      },
+      "name": "requestPrivo2CredentialSetup",
       "origins": "account",
     },
     Object {
@@ -21152,7 +21633,7 @@ Object {
         "type": "object",
       },
       "name": "revokeAllSessions",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -21261,7 +21742,7 @@ Object {
         "type": "object",
       },
       "name": "revokeSession",
-      "origins": "account",
+      "origins": "login",
     },
     Object {
       "http": Object {
@@ -21594,6 +22075,16 @@ Object {
           "recordName": Object {
             "type": "string",
           },
+          "targetUserIds": Object {
+            "maxLength": 1000,
+            "minLength": 1,
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "type": "string",
+            },
+            "type": "array",
+          },
           "topic": Object {
             "nullable": true,
             "optional": true,
@@ -21633,6 +22124,21 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "schema": Object {},
+                    "type": "object",
+                  },
+                  "comIds": Object {
+                    "description": "Server-wide configuration for comIds. If omitted, then no comIds are reserved.",
+                    "optional": true,
+                    "schema": Object {
+                      "reservedComIds": Object {
+                        "description": "The list of comIds that cannot be automatically approved. Matching is case-insensitive.",
+                        "optional": true,
+                        "schema": Object {
+                          "type": "string",
+                        },
+                        "type": "array",
+                      },
+                    },
                     "type": "object",
                   },
                   "defaultFeatures": Object {
@@ -21873,8 +22379,18 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -21886,6 +22402,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -22661,8 +23182,18 @@ Object {
                             "hasDefault": true,
                             "optional": true,
                             "schema": Object {
+                              "allowCustomEmails": Object {
+                                "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                "optional": true,
+                                "type": "boolean",
+                              },
                               "allowed": Object {
                                 "description": "Whether comId features are granted to the studio.",
+                                "type": "boolean",
+                              },
+                              "autoApprove": Object {
+                                "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                "optional": true,
                                 "type": "boolean",
                               },
                               "maxDomains": Object {
@@ -22674,6 +23205,11 @@ Object {
                                 "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                 "optional": true,
                                 "type": "number",
+                              },
+                              "requireCustomEmailServer": Object {
+                                "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                "optional": true,
+                                "type": "boolean",
                               },
                             },
                             "type": "object",
@@ -23607,8 +24143,18 @@ Object {
                               "hasDefault": true,
                               "optional": true,
                               "schema": Object {
+                                "allowCustomEmails": Object {
+                                  "description": "Whether studios with this subscription can customize the emails that are sent for their comId (e.g. login code emails). Defaults to false.",
+                                  "optional": true,
+                                  "type": "boolean",
+                                },
                                 "allowed": Object {
                                   "description": "Whether comId features are granted to the studio.",
+                                  "type": "boolean",
+                                },
+                                "autoApprove": Object {
+                                  "description": "Whether comId requests from studios with this subscription should be approved automatically when the requested comId is valid, not reserved, and not already taken. Defaults to false, which means that comId requests have to be approved manually.",
+                                  "optional": true,
                                   "type": "boolean",
                                 },
                                 "maxDomains": Object {
@@ -23620,6 +24166,11 @@ Object {
                                   "description": "The maximum number of studios that can be created in this comId. If omitted, then there is no limit.",
                                   "optional": true,
                                   "type": "number",
+                                },
+                                "requireCustomEmailServer": Object {
+                                  "description": "Whether studios with this subscription have to configure their own email (SMTP) server before their custom emails are sent. If true and the studio has no email server, then the default emails are sent from the server's email address. Defaults to true.",
+                                  "optional": true,
+                                  "type": "boolean",
                                 },
                               },
                               "type": "object",
@@ -24286,6 +24837,101 @@ Object {
                     "description": "The Privo API (aslo called the Gateway) URL.",
                     "type": "string",
                   },
+                  "loginProvider": Object {
+                    "description": "The allowed PRIVO sign-in provider. Omitted or both preserves the available provider chooser. Independent of registrationProvider.",
+                    "optional": true,
+                    "type": "enum",
+                    "values": Array [
+                      "privo",
+                      "privo2",
+                      "both",
+                    ],
+                  },
+                  "privo2": Object {
+                    "description": "PRIVO2 service configuration. Enable it to support PRIVO2 accounts alongside legacy PRIVO; registrationProvider controls new registrations.",
+                    "optional": true,
+                    "schema": Object {
+                      "authEndpoint": Object {
+                        "description": "The PRIVO2 identity service base URL.",
+                        "type": "string",
+                      },
+                      "clientId": Object {
+                        "description": "The PRIVO2 client ID.",
+                        "type": "string",
+                      },
+                      "clientSecret": Object {
+                        "description": "The PRIVO2 client secret.",
+                        "type": "string",
+                      },
+                      "consentEndpoint": Object {
+                        "description": "The PRIVO2 consent service base URL.",
+                        "type": "string",
+                      },
+                      "credentialRedirectUri": Object {
+                        "description": "The registered URL to return to after credential setup.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                      "enabled": Object {
+                        "description": "Whether PRIVO2 login and account operations are enabled. Defaults to false.",
+                        "optional": true,
+                        "type": "boolean",
+                      },
+                      "featureIds": Object {
+                        "description": "PRIVO2 feature identifiers. These are independent of legacy PRIVO feature IDs.",
+                        "optional": true,
+                        "schema": Object {
+                          "account": Object {
+                            "type": "string",
+                          },
+                          "buildAIEggs": Object {
+                            "type": "string",
+                          },
+                          "joinAndCollaborate": Object {
+                            "type": "string",
+                          },
+                          "projectDevelopment": Object {
+                            "type": "string",
+                          },
+                          "publishProjects": Object {
+                            "type": "string",
+                          },
+                        },
+                        "type": "object",
+                      },
+                      "redirectUri": Object {
+                        "description": "The registered OIDC callback URL.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                      "scope": Object {
+                        "defaultValue": "openid",
+                        "description": "The scopes requested for service access tokens.",
+                        "hasDefault": true,
+                        "type": "string",
+                      },
+                      "serviceIdentifier": Object {
+                        "description": "The PRIVO service identifier.",
+                        "type": "string",
+                      },
+                      "timeoutMs": Object {
+                        "defaultValue": 10000,
+                        "description": "The timeout in milliseconds for PRIVO2 HTTP requests.",
+                        "hasDefault": true,
+                        "type": "number",
+                      },
+                      "tokenEndpoint": Object {
+                        "description": "The client credentials token endpoint.",
+                        "type": "string",
+                      },
+                      "webhookSecret": Object {
+                        "description": "The secret sent in the x-privo2-key webhook header. Use separate values for INT and PROD.",
+                        "optional": true,
+                        "type": "string",
+                      },
+                    },
+                    "type": "object",
+                  },
                   "publicEndpoint": Object {
                     "description": "The Privo Public API URL.",
                     "type": "string",
@@ -24293,6 +24939,15 @@ Object {
                   "redirectUri": Object {
                     "description": "The URI that Privo users should be redirected to after a login.",
                     "type": "string",
+                  },
+                  "registrationProvider": Object {
+                    "description": "The provider for new registrations. Defaults to privo. Existing accounts retain their provider.",
+                    "optional": true,
+                    "type": "enum",
+                    "values": Array [
+                      "privo",
+                      "privo2",
+                    ],
                   },
                   "roleIds": Object {
                     "schema": Object {
@@ -24765,6 +25420,12 @@ Object {
                       "delete inst",
                     ],
                   },
+                  "defaultMaxFrameRate": Object {
+                    "description": "The default maximum number of frames per second that the 3D portals should run at. Does not apply while in AR or VR. Can be overridden by setting the maxFrameRate tag on the configBot. If null, then the frame rate is limited only by the display refresh rate. Defaults to null.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "number",
+                  },
                   "disableCollaboration": Object {
                     "nullable": true,
                     "optional": true,
@@ -24877,6 +25538,12 @@ Object {
                     "nullable": true,
                     "optional": true,
                     "type": "string",
+                  },
+                  "renderOnDemand": Object {
+                    "description": "Whether the 3D portals should only be rendered when something has changed. When enabled, the portals stop rendering frames while the scene is idle, which reduces GPU usage and power consumption. Defaults to false.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "boolean",
                   },
                   "requirePrivoLogin": Object {
                     "defaultValue": false,
@@ -25379,6 +26046,31 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
     },
     Object {
       "http": Object {
+        "method": "PUT",
+        "path": "/api/v2/studios/domains/appConfig",
+      },
+      "inputs": Object {
+        "schema": Object {
+          "appConfig": Object {
+            "description": "The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.",
+            "nullable": true,
+            "optional": true,
+            "type": "record",
+            "valueSchema": Object {
+              "type": "any",
+            },
+          },
+          "customDomainId": Object {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "name": "updateCustomDomainAppConfig",
+      "origins": "account",
+    },
+    Object {
+      "http": Object {
         "method": "POST",
         "path": "/api/v2/records/events",
       },
@@ -25463,11 +26155,12 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
       "inputs": Object {
         "schema": Object {
           "comIdConfig": Object {
+            "description": "The comId configuration for the studio. The given properties are merged with the existing configuration.",
             "nullable": true,
             "optional": true,
             "schema": Object {
               "allowedStudioCreators": Object {
-                "description": "Who is allowed to create studios in this comId.",
+                "optional": true,
                 "options": Array [
                   Object {
                     "type": "literal",
@@ -25480,6 +26173,27 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
                 ],
                 "type": "union",
               },
+              "loginEmail": Object {
+                "nullable": true,
+                "optional": true,
+                "schema": Object {
+                  "html": Object {
+                    "description": "The HTML body of the login email. Must include {{code}}. If omitted, only the plain-text body is sent. Placeholder values are HTML-escaped.",
+                    "nullable": true,
+                    "optional": true,
+                    "type": "string",
+                  },
+                  "subject": Object {
+                    "description": "The subject of the login email.",
+                    "type": "string",
+                  },
+                  "text": Object {
+                    "description": "The plain-text body of the login email. Must include {{code}}.",
+                    "type": "string",
+                  },
+                },
+                "type": "object",
+              },
             },
             "type": "object",
           },
@@ -25487,6 +26201,46 @@ Also see https://favicon.inbrowser.app/tools/favicon-generator to generate icons
             "nullable": true,
             "optional": true,
             "type": "string",
+          },
+          "emailServerConfig": Object {
+            "description": "The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.",
+            "nullable": true,
+            "optional": true,
+            "schema": Object {
+              "fromAddress": Object {
+                "description": "The email address that emails are sent from.",
+                "type": "string",
+              },
+              "fromName": Object {
+                "description": "The display name that emails are sent from.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "host": Object {
+                "description": "The hostname of the SMTP server.",
+                "type": "string",
+              },
+              "password": Object {
+                "description": "The password that is used to log in to the SMTP server. If omitted, then the existing password is kept.",
+                "nullable": true,
+                "optional": true,
+                "type": "string",
+              },
+              "port": Object {
+                "description": "The port of the SMTP server.",
+                "type": "number",
+              },
+              "secure": Object {
+                "description": "Whether to connect with TLS from the start (usually port 465). If false, the connection must be upgraded with STARTTLS before logging in.",
+                "type": "boolean",
+              },
+              "username": Object {
+                "description": "The username that is used to log in to the SMTP server.",
+                "type": "string",
+              },
+            },
+            "type": "object",
           },
           "humeConfig": Object {
             "nullable": true,

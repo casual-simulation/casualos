@@ -25,11 +25,17 @@ import { WEB_CONFIG_SCHEMA } from '@casual-simulation/aux-common';
 import { WEB_MANIFEST_SCHEMA } from '@casual-simulation/aux-common/common/WebManifest';
 import { memoize } from 'es-toolkit';
 import { serverMetadataSchema } from './ConfigurationStore';
+import { isPublicKeyV1 } from '@casual-simulation/crypto';
+import {
+    MAX_SERVICE_ACCOUNT_SESSION_LIFETIME_MS,
+    parseIpAddress,
+} from './ServiceAccountUtils';
 import {
     FINANCIAL_JOB_AUTOMATED_SWEEP_SCHEMA,
     FINANCIAL_JOB_PERIODIC_BILLING_SCHEMA,
     FINANCIAL_JOB_REVENUE_CREDIT_SWEEP_SCHEMA,
 } from './financial/FinancialProcessor';
+import { CUSTOM_DOMAINS_JOB_REVERIFY_SCHEMA } from './dns/CustomDomainsProcessor';
 
 let serverConfigSchema: ServerConfigSchema;
 
@@ -1110,6 +1116,95 @@ Because repo/add_updates is a very common permission, we periodically cache perm
             .describe('The relying parties that should be supported.'),
     });
 
+    const serviceAccountsSchema = z.object({
+        audience: z
+            .string()
+            .min(1)
+            .describe(
+                'The value that every service request signature must include as its audience. This makes sure that a signature that was made for one deployment (e.g. staging) cannot be used on another. Usually the records API origin (e.g. "https://api.example.com").'
+            ),
+        keys: z
+            .array(
+                z.object({
+                    keyId: z
+                        .string()
+                        .min(1)
+                        .max(100)
+                        .describe(
+                            'The public identifier of the key. Services send it in the X-CasualOS-Key-Id header.'
+                        ),
+                    serviceId: z
+                        .string()
+                        .min(1)
+                        .max(100)
+                        .describe(
+                            'The ID of the service that the key belongs to. Service accounts are bound to the service instead of the key, so keys can be rotated by adding a new key with the same serviceId and then removing the old one.'
+                        ),
+                    publicKey: z
+                        .string()
+                        .refine((value) => isPublicKeyV1(value), {
+                            message:
+                                'publicKey must be a "vPK1.<base64>" ed25519 public key. Generate one with "casualos service-key generate".',
+                        })
+                        .describe(
+                            'The ed25519 public key of the service in the "vPK1.<base64>" format. Generate one with "casualos service-key generate". The private key must never be given to the server.'
+                        ),
+                    allowedIpAddresses: z
+                        .array(
+                            z.string().refine(
+                                (value) => {
+                                    const slash = value.indexOf('/');
+                                    const address = parseIpAddress(
+                                        slash >= 0
+                                            ? value.slice(0, slash)
+                                            : value
+                                    );
+                                    if (!address) {
+                                        return false;
+                                    }
+                                    if (slash < 0) {
+                                        return true;
+                                    }
+                                    const prefix = value.slice(slash + 1);
+                                    return (
+                                        /^\d+$/.test(prefix) &&
+                                        Number(prefix) <= address.length * 8
+                                    );
+                                },
+                                {
+                                    message:
+                                        'Must be an IPv4/IPv6 address or CIDR range.',
+                                }
+                            )
+                        )
+                        .optional()
+                        .describe(
+                            'The IP addresses or CIDR ranges that requests signed by this key may come from. If omitted or empty, then requests may come from any IP address.'
+                        ),
+                })
+            )
+            .describe(
+                'The public keys that may sign service account requests. Removing a key immediately invalidates requests signed with it and the sessions that were issued with it.'
+            ),
+        maxClockSkewMs: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe(
+                "The maximum amount of time in miliseconds that a request's timestamp may differ from the server's clock. Defaults to 5 minutes."
+            ),
+        sessionLifetimeMs: z
+            .number()
+            .int()
+            .positive()
+            .max(MAX_SERVICE_ACCOUNT_SESSION_LIFETIME_MS)
+            .optional()
+            .describe(
+                'The lifetime of service account sessions in miliseconds. Defaults to 1 hour. Must not be more than 24 hours.'
+            ),
+    });
+
     const telemetrySchema = z.object({
         tracing: z
             .object({
@@ -1515,6 +1610,12 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                 'WebAuthn configuration options. If omitted, then WebAuthn features will be disabled.'
             ),
 
+        serviceAccounts: serviceAccountsSchema
+            .optional()
+            .describe(
+                'Service account configuration options. Service accounts are regular user accounts that trusted backend services can create and get short-lived sessions for by signing requests with an ed25519 key. If omitted, then service accounts will be disabled.'
+            ),
+
         telemetry: telemetrySchema
             .optional()
             .describe(
@@ -1705,6 +1806,37 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                     .describe(
                         'Configuration options for financial background jobs. If omitted, then financial background jobs will default to BullMQ.'
                     ),
+
+                customDomains: bullmqSchema()
+                    .extend({
+                        reverify: bullmqScheduledJobSchema(
+                            CUSTOM_DOMAINS_JOB_REVERIFY_SCHEMA
+                        )
+                            .nullable()
+                            .describe(
+                                'A scheduled job that periodically re-checks the DNS records of verified custom domains and marks domains that fail too many checks in a row as unverified. If null, then custom domains will not be re-verified.'
+                            ),
+                    })
+                    .prefault({
+                        type: 'bullmq',
+                        queueName: 'aux-custom-domain-jobs',
+                        process: true,
+                        queue: true,
+                        reverify: {
+                            repeatOptions: {
+                                pattern: '7 4 * * *', // Daily at 4:07am
+                            },
+                            jobTemplate: {
+                                data: {
+                                    type: 'custom-domains-reverify',
+                                },
+                                name: 'custom-domains-reverify',
+                            },
+                        },
+                    })
+                    .describe(
+                        'Configuration options for custom domain background jobs. If omitted, then custom domain jobs will default to BullMQ.'
+                    ),
             })
             .optional()
             .describe(
@@ -1839,6 +1971,22 @@ Because repo/add_updates is a very common permission, we periodically cache perm
 export function getServerConfigSchema() {
     serverConfigSchema ??= constructServerConfigSchema();
     return serverConfigSchema;
+}
+
+let serverConfigJsonSchema: z.core.JSONSchema.BaseSchema;
+
+/**
+ * Gets the JSON Schema representation of the server config.
+ *
+ * The schema describes the input that the server accepts (i.e. the config before defaults are applied).
+ * Validations that cannot be represented in JSON Schema (like custom refinements and transforms) are left out.
+ */
+export function getServerConfigJsonSchema(): z.core.JSONSchema.BaseSchema {
+    serverConfigJsonSchema ??= z.toJSONSchema(getServerConfigSchema(), {
+        io: 'input',
+        unrepresentable: 'any',
+    });
+    return serverConfigJsonSchema;
 }
 
 export type ServerConfigSchema = ReturnType<typeof constructServerConfigSchema>;

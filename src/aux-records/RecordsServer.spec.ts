@@ -21,7 +21,9 @@ import {
     RecordsServer,
     validateOrigin,
     getSessionKey,
+    INVALID_ORIGIN_RESULT,
 } from './RecordsServer';
+import { getServerConfigJsonSchema } from './ServerConfig';
 import type {
     GenericHttpHeaders,
     GenericHttpRequest,
@@ -49,6 +51,7 @@ import type { RelyingParty } from './AuthController';
 import {
     AuthController,
     INVALID_KEY_ERROR_MESSAGE,
+    INVALID_REQUEST_ERROR_MESSAGE,
     PRIVO_OPEN_ID_PROVIDER,
 } from './AuthController';
 import { MemoryAuthMessenger } from './MemoryAuthMessenger';
@@ -61,7 +64,13 @@ import { EventRecordsController } from './EventRecordsController';
 import { DataRecordsController } from './DataRecordsController';
 import type { DataRecordsStore } from './DataRecordsStore';
 import { FileRecordsController } from './FileRecordsController';
-import { getHash } from '@casual-simulation/crypto';
+import {
+    getHash,
+    decryptPrivateKeyV1,
+    getPublicKeyV1,
+    keypair,
+    signWithPrivateKeyV1,
+} from '@casual-simulation/crypto';
 import type { FulfillCheckoutSessionSuccess } from './SubscriptionController';
 import { SubscriptionController } from './SubscriptionController';
 import type { StripeInterface } from './StripeInterface';
@@ -252,6 +261,11 @@ import {
 import type { DomainNameValidator } from './dns';
 import { WEB_MANIFEST_SCHEMA } from '@casual-simulation/aux-common/common/WebManifest';
 import { METADATA_KEY } from './ConfigurationStore';
+import {
+    formatServiceRequestMessage,
+    MemoryServiceAccountNonceStore,
+    ServiceAccountController,
+} from './ServiceAccountController';
 
 jest.setTimeout(10000); // 10 seconds
 
@@ -443,6 +457,7 @@ describe('RecordsServer', () => {
 
     let policyController: PolicyController;
     let sharedPermissionsController: SharedPermissionsController;
+    let serviceAccountController: ServiceAccountController;
     let webhookController: WebhookRecordsController;
     let webhookStore: MemoryWebhookRecordsStore;
     let proxyController: ProxyController;
@@ -564,6 +579,10 @@ describe('RecordsServer', () => {
     };
 
     const accountOrigin = 'https://account-origin.com';
+    const serviceAudience = 'https://api.example.com';
+    // Generating keypairs is slow (scrypt), so only do it once.
+    const serviceKeypair = keypair('password');
+    const serviceSecretKey = decryptPrivateKeyV1(serviceKeypair, 'password');
     const apiOrigin = 'https://api-origin.com';
     const recordName = 'testRecord';
     let privoClient: PrivoClientInterface;
@@ -721,6 +740,20 @@ describe('RecordsServer', () => {
             policyController,
             store
         );
+        serviceAccountController = new ServiceAccountController({
+            config: {
+                audience: serviceAudience,
+                keys: [
+                    {
+                        keyId: 'key1',
+                        serviceId: 'service1',
+                        publicKey: getPublicKeyV1(serviceKeypair),
+                    },
+                ],
+            },
+            auth: authController,
+            nonceStore: new MemoryServiceAccountNonceStore(),
+        });
 
         eventsController = new EventRecordsController({
             config: store,
@@ -1065,6 +1098,7 @@ describe('RecordsServer', () => {
             viewTemplateRenderer: viewTemplateRenderer,
             linkPreviewController,
             sharedPermissionsController,
+            serviceAccountController,
         });
         defaultHeaders = {
             origin: 'test.com',
@@ -3146,6 +3180,50 @@ describe('RecordsServer', () => {
         );
     });
 
+    describe('PRIVO2 routes', () => {
+        it('passes the webhook header and JSON body to the authenticated handler', async () => {
+            const body = {
+                id: 'event',
+                sid: 'sid',
+                event_types: ['consent_updated'],
+            };
+            const handler = jest
+                .spyOn(authController, 'handlePrivo2Webhook')
+                .mockResolvedValue({ success: true });
+            const result = await server.handleHttpRequest(
+                httpPost('/api/v2/privo2/webhook', JSON.stringify(body), {
+                    'x-privo2-key': 'test-webhook-secret',
+                })
+            );
+            expect(result.statusCode).toBe(200);
+            expect(handler).toHaveBeenCalledWith('test-webhook-secret', body);
+        });
+
+        it('rejects a webhook without valid credentials', async () => {
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/privo2/webhook',
+                    JSON.stringify({
+                        id: 'event',
+                        sid: 'sid',
+                        event_types: ['consent_updated'],
+                    }),
+                    {}
+                )
+            );
+            expect(result.statusCode).toBe(403);
+        });
+
+        it('requires a session to retry credential setup', async () => {
+            const result = await server.handleHttpRequest(
+                httpPost('/api/v2/privo2/credentials', '{}', {
+                    origin: 'https://account-origin.com',
+                })
+            );
+            expect(result.statusCode).toBe(403);
+        });
+    });
+
     describe('POST /api/stripeWebhook', () => {
         let user: AuthUser;
         beforeEach(async () => {
@@ -3694,6 +3772,285 @@ describe('RecordsServer', () => {
         testRateLimit('POST', `/api/v2/replaceSession`, () => '');
     });
 
+    describe('service accounts', () => {
+        const serviceNow = 1_000_000_000;
+
+        function signedHeaders(
+            procedure: string,
+            body: string,
+            options: { keyId?: string; secretKey?: Uint8Array } = {}
+        ): GenericHttpHeaders {
+            const keyId = options.keyId ?? 'key1';
+            const timestamp = String(serviceNow);
+            return {
+                'content-type': 'application/json',
+                'x-casualos-key-id': keyId,
+                'x-casualos-timestamp': timestamp,
+                'x-casualos-signature': signWithPrivateKeyV1(
+                    options.secretKey ?? serviceSecretKey,
+                    formatServiceRequestMessage({
+                        audience: serviceAudience,
+                        keyId,
+                        procedure,
+                        timestamp,
+                        body,
+                    })
+                ),
+            };
+        }
+
+        beforeEach(() => {
+            serviceAccountController.now = () => serviceNow;
+        });
+
+        describe('POST /api/v2/serviceAccounts', () => {
+            it('should create a service account when the request is signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+
+                const user = await store.findUser(data.userId);
+                expect(user).toMatchObject({
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+                expect(user.role).toBeUndefined();
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'createServiceAccount',
+                    { name: 'My Importer', requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'createServiceAccount',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: true,
+                    userId: expect.any(String),
+                });
+            });
+
+            it('should not require a session key', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+                expect(headers.authorization).toBeUndefined();
+
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+
+                expect(result.statusCode).toBe(200);
+            });
+
+            it('should return 401 when the request is not signed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+                expect(JSON.parse(result.body as string)).toEqual({
+                    success: false,
+                    errorCode: 'invalid_signature',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not accept a super user session key instead of a signature', async () => {
+                const user = await store.findUser(userId);
+                await store.saveUser({
+                    ...user,
+                    role: 'superUser',
+                });
+
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, apiHeaders)
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should return 409 when the request is replayed', async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'request1',
+                });
+                const headers = signedHeaders('createServiceAccount', body);
+
+                const first = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(first.statusCode).toBe(200);
+
+                const second = await server.handleHttpRequest(
+                    httpPost('/api/v2/serviceAccounts', body, headers)
+                );
+                expect(second.statusCode).toBe(409);
+                expect(JSON.parse(second.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'request_replayed',
+                });
+            });
+
+            it('should validate the input', async () => {
+                const body = JSON.stringify({
+                    name: '',
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(400);
+            });
+        });
+
+        describe('POST /api/v2/serviceAccounts/sessions', () => {
+            let serviceUserId: string;
+
+            beforeEach(async () => {
+                const body = JSON.stringify({
+                    name: 'My Importer',
+                    requestId: 'create',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+                serviceUserId = JSON.parse(result.body as string).userId;
+            });
+
+            it('should issue a session for the service account', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+                const data = JSON.parse(result.body as string);
+                expect(data).toEqual({
+                    success: true,
+                    userId: serviceUserId,
+                    sessionKey: expect.any(String),
+                    connectionKey: expect.any(String),
+                    expireTimeMs: expect.any(Number),
+                });
+
+                const validation = await authController.validateSessionKey(
+                    data.sessionKey
+                );
+                expect(validation).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                    role: 'none',
+                });
+            });
+
+            it('should support procedures', async () => {
+                const request = procedureRequest(
+                    'issueServiceAccountSession',
+                    { userId: serviceUserId, requestId: 'request1' },
+                    {}
+                );
+                request.headers = signedHeaders(
+                    'issueServiceAccountSession',
+                    request.body as string
+                );
+
+                const result = await server.handleHttpRequest(request);
+
+                expect(result.statusCode).toBe(200);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: true,
+                    userId: serviceUserId,
+                });
+            });
+
+            it('should not accept a signature that was made for createServiceAccount', async () => {
+                const body = JSON.stringify({
+                    userId: serviceUserId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('createServiceAccount', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(401);
+            });
+
+            it('should not issue sessions for normal users', async () => {
+                const body = JSON.stringify({
+                    userId,
+                    requestId: 'request1',
+                });
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        '/api/v2/serviceAccounts/sessions',
+                        body,
+                        signedHeaders('issueServiceAccountSession', body)
+                    )
+                );
+
+                expect(result.statusCode).toBe(403);
+                expect(JSON.parse(result.body as string)).toMatchObject({
+                    success: false,
+                    errorCode: 'not_authorized',
+                });
+            });
+        });
+    });
+
     describe('POST /api/v2/revokeAllSessions', () => {
         it('should revoke all the sessions', async () => {
             const result = await server.handleHttpRequest(
@@ -3821,6 +4178,149 @@ describe('RecordsServer', () => {
                 sessionId,
             })
         );
+    });
+
+    describe('session endpoints from custom domains', () => {
+        const customOrigin = 'https://bible.church.org';
+
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'customStudio',
+                displayName: 'Custom Studio',
+                comId: 'customComId',
+            });
+            await store.saveCustomDomain({
+                id: 'customDomain1',
+                studioId: 'customStudio',
+                domainName: 'bible.church.org',
+                verificationKey: 'verificationKey',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'customDomain2',
+                studioId: 'customStudio',
+                domainName: 'unverified.church.org',
+                verificationKey: 'verificationKey',
+                verified: null,
+            });
+        });
+
+        const endpoints: [
+            string,
+            () => GenericHttpRequest['method'],
+            () => string,
+            () => string | null
+        ][] = [
+            [
+                'GET /api/v2/sessions',
+                () => 'GET',
+                () => '/api/v2/sessions',
+                () => null,
+            ],
+            [
+                'POST /api/v2/replaceSession',
+                () => 'POST',
+                () => '/api/v2/replaceSession',
+                () => '',
+            ],
+            [
+                'POST /api/v2/revokeSession',
+                () => 'POST',
+                () => '/api/v2/revokeSession',
+                () => JSON.stringify({ userId, sessionId }),
+            ],
+            [
+                'POST /api/v2/revokeAllSessions',
+                () => 'POST',
+                () => '/api/v2/revokeAllSessions',
+                () => JSON.stringify({ userId }),
+            ],
+            [
+                'getUserInfo',
+                () => 'POST',
+                () => '/api/v3/callProcedure',
+                () =>
+                    JSON.stringify({
+                        procedure: 'getUserInfo',
+                        input: { userId },
+                    }),
+            ],
+        ];
+
+        describe.each(endpoints)('%s', (desc, method, url, body) => {
+            it('should allow requests from a verified custom domain', async () => {
+                const result = await server.handleHttpRequest(
+                    httpRequest(method(), url(), body(), {
+                        origin: customOrigin,
+                        authorization: `Bearer ${sessionKey}`,
+                    })
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: expect.objectContaining({
+                        success: true,
+                    }),
+                    headers: expect.objectContaining(corsHeaders(customOrigin)),
+                });
+            });
+
+            it.each([
+                ['unverified', 'https://unverified.church.org'],
+                ['unknown', 'https://unknown.church.org'],
+            ])(
+                'should reject requests from %s custom domains',
+                async (originDesc, origin) => {
+                    const result = await server.handleHttpRequest(
+                        httpRequest(method(), url(), body(), {
+                            origin,
+                            authorization: `Bearer ${sessionKey}`,
+                        })
+                    );
+
+                    await expectResponseBodyToEqual(result, {
+                        statusCode: 403,
+                        body: {
+                            success: false,
+                            errorCode: 'invalid_origin',
+                            errorMessage:
+                                'The request must be made from an authorized origin.',
+                        },
+                        headers: expect.any(Object),
+                    });
+                }
+            );
+        });
+
+        it('should allow CORS preflight requests from a verified custom domain', async () => {
+            const result = await server.handleHttpRequest(
+                httpRequest('OPTIONS', `/api/v2/login`, null, {
+                    origin: customOrigin,
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 204,
+                body: undefined,
+                headers: {
+                    'Access-Control-Allow-Origin': customOrigin,
+                    'Access-Control-Allow-Methods':
+                        'POST, PUT, DELETE, OPTIONS',
+                    'Access-Control-Allow-Headers':
+                        'Content-Type, Authorization',
+                },
+            });
+        });
+
+        it('should reject CORS preflight requests from unknown custom domains', async () => {
+            const result = await server.handleHttpRequest(
+                httpRequest('OPTIONS', `/api/v2/login`, null, {
+                    origin: 'https://unknown.church.org',
+                })
+            );
+
+            expect(result.statusCode).toBe(403);
+        });
     });
 
     describe('POST /api/v2/completeLogin', () => {
@@ -4087,6 +4587,369 @@ describe('RecordsServer', () => {
             });
 
             expect(loginResult.success).toBe(true);
+        });
+
+        describe('custom domains', () => {
+            const customOrigin = 'https://bible.church.org';
+
+            beforeEach(async () => {
+                await store.addStudio({
+                    id: 'studio1',
+                    displayName: 'Studio 1',
+                    comId: 'comId1',
+                });
+                await store.addStudio({
+                    id: 'studio2',
+                    displayName: 'Studio 2',
+                    comId: 'comId2',
+                });
+                await store.saveCustomDomain({
+                    id: 'customDomain1',
+                    studioId: 'studio1',
+                    domainName: 'bible.church.org',
+                    verificationKey: 'verificationKey',
+                    verified: true,
+                });
+                await store.saveCustomDomain({
+                    id: 'customDomain2',
+                    studioId: 'studio1',
+                    domainName: 'unverified.church.org',
+                    verificationKey: 'verificationKey',
+                    verified: null,
+                });
+            });
+
+            it('should allow logins from a verified custom domain into the domain studio', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: expect.objectContaining({
+                        success: true,
+                    }),
+                    headers: corsHeaders(customOrigin),
+                });
+
+                const data = JSON.parse(result.body as string);
+                const user = await store.findUser(data.userId);
+                expect(user?.loginStudioId).toBe('studio1');
+
+                const messages = authMessenger.messages.filter(
+                    (m) => m.address === 'custom@example.com'
+                );
+                const lastMessage = messages[messages.length - 1];
+
+                const completeResult = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/completeLogin`,
+                        JSON.stringify({
+                            userId: data.userId,
+                            requestId: data.requestId,
+                            code: lastMessage.code,
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(completeResult, {
+                    statusCode: 200,
+                    body: expect.objectContaining({
+                        success: true,
+                        userId: data.userId,
+                    }),
+                    headers: corsHeaders(customOrigin),
+                });
+            });
+
+            it('should support procedures', async () => {
+                const result = await server.handleHttpRequest(
+                    procedureRequest(
+                        `requestLogin`,
+                        {
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                        },
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: expect.objectContaining({
+                        success: true,
+                    }),
+                    headers: corsHeaders(customOrigin),
+                });
+
+                const data = JSON.parse(result.body as string);
+                const user = await store.findUser(data.userId);
+                expect(user?.loginStudioId).toBe('studio1');
+            });
+
+            it('should pass strictCustomDomain to the controller', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                            customDomain: 'unverified.church.org',
+                            strictCustomDomain: true,
+                        }),
+                        {
+                            origin: 'https://account-origin.com',
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 404,
+                    body: {
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage:
+                            'The specified custom domain was not found.',
+                    },
+                    headers: accountCorsHeaders,
+                });
+            });
+
+            it('should reject logins from a verified custom domain for a different loginStudioId', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                            loginStudioId: 'studio2',
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 403,
+                    body: {
+                        success: false,
+                        errorCode: 'invalid_origin',
+                        errorMessage:
+                            'Logins from this domain can only be made for the comID that owns it.',
+                    },
+                    headers: corsHeaders(customOrigin),
+                });
+            });
+
+            it('should use the host header when the request has no origin', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                        }),
+                        {
+                            host: 'bible.church.org',
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                expect(result.statusCode).toBe(200);
+
+                const data = JSON.parse(result.body as string);
+                expect(data.success).toBe(true);
+                const user = await store.findUser(data.userId);
+                expect(user?.loginStudioId).toBe('studio1');
+            });
+
+            it('should not tie logins to a studio when the origin is also an allowed account origin', async () => {
+                await store.saveCustomDomain({
+                    id: 'customDomain3',
+                    studioId: 'studio2',
+                    domainName: 'account-origin.com',
+                    verificationKey: 'verificationKey',
+                    verified: true,
+                });
+
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                            comId: 'comId1',
+                        }),
+                        {
+                            origin: accountOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: expect.objectContaining({
+                        success: true,
+                    }),
+                    headers: accountCorsHeaders,
+                });
+
+                const data = JSON.parse(result.body as string);
+                const user = await store.findUser(data.userId);
+                expect(user?.loginStudioId).toBe('studio1');
+            });
+
+            it('should reject logins from a verified custom domain for a different comId', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/login`,
+                        JSON.stringify({
+                            address: 'custom@example.com',
+                            addressType: 'email',
+                            comId: 'comId2',
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 403,
+                    body: {
+                        success: false,
+                        errorCode: 'invalid_origin',
+                        errorMessage:
+                            'Logins from this domain can only be made for the comID that owns it.',
+                    },
+                    headers: corsHeaders(customOrigin),
+                });
+            });
+
+            it('should reject completing a login from a custom domain for a user in a different studio', async () => {
+                const loginResult = await authController.requestLogin({
+                    address: 'custom@example.com',
+                    addressType: 'email',
+                    ipAddress: '123.456.789',
+                    comId: 'comId2',
+                });
+
+                if (loginResult.success === false) {
+                    throw new Error('Login request failed.');
+                }
+
+                const messages = authMessenger.messages.filter(
+                    (m) => m.address === 'custom@example.com'
+                );
+                const lastMessage = messages[messages.length - 1];
+
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/completeLogin`,
+                        JSON.stringify({
+                            userId: loginResult.userId,
+                            requestId: loginResult.requestId,
+                            code: lastMessage.code,
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 403,
+                    body: {
+                        success: false,
+                        errorCode: 'invalid_request',
+                        errorMessage: INVALID_REQUEST_ERROR_MESSAGE,
+                    },
+                    headers: corsHeaders(customOrigin),
+                });
+            });
+
+            it.each([
+                ['unverified', 'https://unverified.church.org'],
+                ['unknown', 'https://unknown.church.org'],
+            ])(
+                'should reject logins from %s custom domains',
+                async (desc, origin) => {
+                    const result = await server.handleHttpRequest(
+                        httpPost(
+                            `/api/v2/login`,
+                            JSON.stringify({
+                                address: 'custom@example.com',
+                                addressType: 'email',
+                            }),
+                            {
+                                origin,
+                            },
+                            '123.456.789'
+                        )
+                    );
+
+                    await expectResponseBodyToEqual(result, {
+                        statusCode: 403,
+                        body: {
+                            success: false,
+                            errorCode: 'invalid_origin',
+                            errorMessage:
+                                'The request must be made from an authorized origin.',
+                        },
+                        headers: {},
+                    });
+                }
+            );
+
+            it('should not allow other account endpoints from custom domains', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPost(
+                        `/api/v2/email/valid`,
+                        JSON.stringify({
+                            email: 'custom@example.com',
+                        }),
+                        {
+                            origin: customOrigin,
+                        },
+                        '123.456.789'
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 403,
+                    body: {
+                        success: false,
+                        errorCode: 'invalid_origin',
+                        errorMessage:
+                            'The request must be made from an authorized origin.',
+                    },
+                    headers: {},
+                });
+            });
         });
 
         testOrigin('POST', '/api/v2/login', () =>
@@ -14712,6 +15575,137 @@ describe('RecordsServer', () => {
                     errorCode: null,
                 },
             ]);
+        });
+
+        it('should only send the notification to the given target users', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            await saveTestNotificationSubscription({
+                id: 'sub2',
+                recordName,
+                notificationAddress: 'testAddress',
+                pushSubscription: {
+                    endpoint: 'https://example.com/other',
+                    keys: {},
+                },
+                active: true,
+                userId: 'otherUserId',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: ['otherUserId', 'missingUserId'],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    deliveredUserIds: ['otherUserId'],
+                    skippedUserIds: ['missingUserId'],
+                },
+                headers: apiCorsHeaders,
+            });
+
+            expect(webPushInterface.sendNotification).toHaveBeenCalledTimes(1);
+            expect(webPushInterface.sendNotification).toHaveBeenCalledWith(
+                {
+                    endpoint: 'https://example.com/other',
+                    keys: {},
+                },
+                expect.any(Object),
+                undefined
+            );
+            expect(notificationStore.sentPushNotifications).toEqual([
+                {
+                    id: expect.any(String),
+                    sentNotificationId: expect.any(String),
+                    pushSubscriptionId: expect.any(String),
+                    subscriptionId: 'sub2',
+                    userId: 'otherUserId',
+                    success: true,
+                    errorCode: null,
+                },
+            ]);
+        });
+
+        it('should return no_subscribers if none of the target users are subscribed', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: ['missingUserId'],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'no_subscribers',
+                    errorMessage:
+                        'None of the target users have an active subscription to the notification.',
+                },
+                headers: apiCorsHeaders,
+            });
+
+            expect(webPushInterface.sendNotification).not.toHaveBeenCalled();
+            expect(notificationStore.sentNotifications).toEqual([]);
+        });
+
+        it('should return unacceptable_request if targetUserIds is empty', async () => {
+            store.roles[recordName] = {
+                [userId]: new Set([ADMIN_ROLE_NAME]),
+            };
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    `/api/v2/records/notification/send`,
+                    JSON.stringify({
+                        recordName,
+                        address: 'testAddress',
+                        payload: {
+                            title: 'A message',
+                            body: 'You have recieved a message!',
+                        },
+                        targetUserIds: [],
+                    }),
+                    apiHeaders
+                )
+            );
+
+            const body = await result.body;
+            expect(result.statusCode).toBe(400);
+            expect(JSON.parse(body as string)).toMatchObject({
+                success: false,
+                errorCode: 'unacceptable_request',
+            });
+            expect(webPushInterface.sendNotification).not.toHaveBeenCalled();
         });
 
         it('should return not_authorized if the user is not authorized', async () => {
@@ -27332,6 +28326,199 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
             });
         });
 
+        describe('loginEmail', () => {
+            beforeEach(() => {
+                store.subscriptionConfiguration = createTestSubConfiguration(
+                    (config) =>
+                        config.withStudioDefaultFeatures((f) =>
+                            f.withAllDefaultFeatures().withComId({
+                                allowed: true,
+                                allowCustomEmails: true,
+                            })
+                        )
+                );
+            });
+
+            it('should save the login email without changing the other comId settings', async () => {
+                const loginEmail = {
+                    subject: 'Sign in to {{studioName}}',
+                    text: 'Your code is {{code}}',
+                    html: '<p>Your code is {{code}}</p>',
+                };
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail,
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: {
+                        success: true,
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail,
+                });
+            });
+
+            it('should save the email server and never return its password', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            emailServerConfig: {
+                                host: 'smtp.example.com',
+                                port: 587,
+                                secure: false,
+                                username: 'user',
+                                password: 'secret-password',
+                                fromAddress: 'login@example.com',
+                                fromName: 'My Studio',
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 200,
+                    body: {
+                        success: true,
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual({
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    password: 'secret-password',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+
+                const getResult = await server.handleHttpRequest(
+                    httpGet(
+                        `/api/v2/studios?studioId=${'studioId'}`,
+                        authenticatedHeaders
+                    )
+                );
+                const body = await getResult.body;
+                expect(getResult.statusCode).toBe(200);
+                expect(body).not.toContain('secret-password');
+                expect(
+                    JSON.parse(body as string).studio.emailServerConfig
+                ).toEqual({
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+            });
+
+            it('should reject email servers on ports that are not allowed', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            emailServerConfig: {
+                                host: 'smtp.example.com',
+                                port: 6379,
+                                secure: false,
+                                username: 'user',
+                                password: 'password',
+                                fromAddress: 'login@example.com',
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 400,
+                    body: {
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The request was invalid. One or more fields were invalid.',
+                        issues: [
+                            {
+                                code: 'custom',
+                                message:
+                                    'The port must be one of 25, 465, 587, 2525.',
+                                path: ['emailServerConfig', 'port'],
+                            },
+                        ],
+                    },
+                    headers: accountCorsHeaders,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
+            it('should reject login emails that do not include the code', async () => {
+                const result = await server.handleHttpRequest(
+                    httpPut(
+                        '/api/v2/studios',
+                        JSON.stringify({
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail: {
+                                    subject: 'Sign in',
+                                    text: 'Hello {{address}}',
+                                },
+                            },
+                        }),
+                        authenticatedHeaders
+                    )
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 400,
+                    body: {
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The request was invalid. One or more fields were invalid.',
+                        issues: [
+                            {
+                                code: 'custom',
+                                message:
+                                    'The template must include the {{code}} placeholder.',
+                                path: ['comIdConfig', 'loginEmail', 'text'],
+                            },
+                        ],
+                    },
+                    headers: accountCorsHeaders,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                });
+            });
+        });
+
         it('should update the loom config', async () => {
             const result = await server.handleHttpRequest(
                 httpPut(
@@ -27510,6 +28697,7 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                 statusCode: 200,
                 body: {
                     success: true,
+                    status: 'pending',
                 },
                 headers: accountCorsHeaders,
             });
@@ -28132,6 +29320,84 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
             ]);
         });
 
+        it('should only find users by email in the given comId', async () => {
+            await store.addStudio({
+                id: 'comIdStudio',
+                displayName: 'comId studio',
+                comId: 'myComId',
+            });
+            await store.saveUser({
+                id: 'comIdUser2',
+                email: 'test2@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                loginStudioId: 'comIdStudio',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/studios/members',
+                    JSON.stringify({
+                        studioId,
+                        addedEmail: 'test2@example.com',
+                        role: 'member',
+                        comId: 'myComId',
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const list = await store.listStudioAssignments(studioId, {
+                userId: 'comIdUser2',
+            });
+            expect(list.map((a) => a.userId)).toEqual(['comIdUser2']);
+
+            const otherList = await store.listStudioAssignments(studioId, {
+                userId: 'userId2',
+            });
+            expect(otherList).toEqual([]);
+        });
+
+        it('should return user_not_found if the email does not exist in the given comId', async () => {
+            await store.addStudio({
+                id: 'comIdStudio',
+                displayName: 'comId studio',
+                comId: 'myComId',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPost(
+                    '/api/v2/studios/members',
+                    JSON.stringify({
+                        studioId,
+                        addedEmail: 'test2@example.com',
+                        role: 'member',
+                        comId: 'myComId',
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
         it('should be able to add members by phone number', async () => {
             const result = await server.handleHttpRequest(
                 httpPost(
@@ -28579,6 +29845,8 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -28603,6 +29871,8 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                     items: [
                         {
                             recordType: 'TXT',
+                            name: '_casualos-verification.example.com',
+                            purpose: 'verification',
                             value: 'verification-value',
                             ttlSeconds: 300,
                         },
@@ -28933,6 +30203,217 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         );
     });
 
+    describe('PUT /api/v2/studios/domains/appConfig', () => {
+        let domainId: string;
+
+        beforeEach(async () => {
+            domainId = 'domain-id';
+
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'test-comid',
+            });
+
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: userId,
+                isPrimaryContact: true,
+                role: 'admin',
+            });
+
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId: 'studioId',
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+        });
+
+        it('should set the app config of the custom domain', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: {
+                            customization: 'recordName.id',
+                        },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({
+                customization: 'recordName.id',
+            });
+        });
+
+        it('should clear the app config when given null', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                abc: 'def',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: null,
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toBeNull();
+        });
+
+        it('should return not_logged_in when the user is not logged in', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 401,
+                body: {
+                    success: false,
+                    errorCode: 'not_logged_in',
+                    errorMessage:
+                        'The user is not logged in. A session key must be provided for this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should return not_authorized if the user is not an admin', async () => {
+            await store.addStudioAssignment({
+                studioId: 'studioId',
+                userId: ownerId,
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { abc: 'def' },
+                    }),
+                    {
+                        authorization: `Bearer ${ownerSessionKey}`,
+                        origin: accountOrigin,
+                    }
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 403,
+                body: {
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                },
+                headers: accountCorsHeaders,
+            });
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+
+        it('should reject app configs that are not objects', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: [1, 2, 3],
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                    issues: expect.any(Array),
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        it('should reject app configs that are larger than 16 KB', async () => {
+            const result = await server.handleHttpRequest(
+                httpPut(
+                    '/api/v2/studios/domains/appConfig',
+                    JSON.stringify({
+                        customDomainId: domainId,
+                        appConfig: { value: 'a'.repeat(16 * 1024) },
+                    }),
+                    authenticatedHeaders
+                )
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The app config must be at most 16384 bytes when serialized to JSON.',
+                },
+                headers: accountCorsHeaders,
+            });
+        });
+
+        testUrl(
+            'account',
+            'PUT',
+            '/api/v2/studios/domains/appConfig',
+            () =>
+                JSON.stringify({
+                    customDomainId: 'domain-id',
+                    appConfig: { abc: 'def' },
+                }),
+            () => authenticatedHeaders
+        );
+    });
+
     describe('GET /api/v2/studios/domains/list', () => {
         beforeEach(async () => {
             await store.addStudio({
@@ -28985,11 +30466,17 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             id: 'domain-1',
                             domainName: 'example1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
                             domainName: 'example2.com',
                             verified: null,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29130,6 +30617,9 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             id: 'domain-1',
                             domainName: 'example1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29178,16 +30668,25 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                             id: 'domain-1',
                             domainName: 'verified1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
                             domainName: 'unverified1.com',
                             verified: null,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-3',
                             domainName: 'verified2.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 },
@@ -29514,6 +31013,187 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
                     requirePrivoLogin: false,
                 },
                 headers: apiCorsHeaders,
+            });
+        });
+    });
+
+    describe('GET /api/v2/config/schema', () => {
+        it('should return the JSON schema of the server config', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/config/schema', apiHeaders)
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: getServerConfigJsonSchema(),
+                headers: {
+                    ...apiCorsHeaders,
+                    'content-type': 'application/schema+json',
+                },
+            });
+
+            const body = JSON.parse(result.body as string);
+            expect(body.$schema).toBe(
+                'https://json-schema.org/draft/2020-12/schema'
+            );
+            expect(body.type).toBe('object');
+            expect(body.properties.redis).toBeTruthy();
+        });
+
+        it('should work if the user isnt logged in', async () => {
+            delete apiHeaders['authorization'];
+
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/config/schema', apiHeaders)
+            );
+
+            expect(result.statusCode).toBe(200);
+        });
+    });
+
+    describe('GET /api/v2/domains', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+                comId: 'domainComId',
+                logoUrl: 'https://example.com/logo.png',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it('should return the studio and comId for a verified custom domain from any origin', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=CustomDomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: null,
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it('should include the app config of the custom domain', async () => {
+            await store.updateCustomDomainAppConfig('domain-1', {
+                customization: 'recordName.id',
+            });
+
+            const result = await server.handleHttpRequest(
+                httpGet('/api/v2/domains?hostname=customdomain.com', {
+                    origin: 'https://some-other-app.com',
+                })
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                    domainName: 'customdomain.com',
+                    studioId: 'domainStudio',
+                    comId: 'domainComId',
+                    displayName: 'Domain Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: {
+                        customization: 'recordName.id',
+                    },
+                },
+                headers: corsHeaders('https://some-other-app.com'),
+            });
+        });
+
+        it.each([['unverified.com'], ['missing.com']])(
+            'should return not_found for %s',
+            async (hostname) => {
+                const result = await server.handleHttpRequest(
+                    httpGet(`/api/v2/domains?hostname=${hostname}`, apiHeaders)
+                );
+
+                await expectResponseBodyToEqual(result, {
+                    statusCode: 404,
+                    body: {
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage: 'The custom domain was not found.',
+                    },
+                    headers: apiCorsHeaders,
+                });
+            }
+        );
+    });
+
+    describe('GET /api/v2/domains/tls-allowed', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'domainStudio',
+                displayName: 'Domain Studio',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'domainStudio',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+        });
+
+        it.each([
+            ['customdomain.com'],
+            ['account-origin.com'],
+            ['api-origin.com'],
+        ])('should return 200 for %s', async (domain) => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=${domain}`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 200,
+                body: {
+                    success: true,
+                },
+                headers: {},
+            });
+        });
+
+        it('should return 404 for unknown domains', async () => {
+            const result = await server.handleHttpRequest(
+                httpGet(`/api/v2/domains/tls-allowed?domain=unknown.com`, {})
+            );
+
+            await expectResponseBodyToEqual(result, {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    errorCode: 'not_found',
+                    errorMessage:
+                        'TLS certificates are not allowed for the domain.',
+                },
+                headers: {},
             });
         });
     });
@@ -36158,6 +37838,134 @@ iW7ByiIykfraimQSzn7Il6dpcvug0Io=
         });
 
         describe('http', () => {
+            describe('custom domains', () => {
+                const customOrigin = 'https://bible.church.org';
+
+                beforeEach(async () => {
+                    await store.addStudio({
+                        id: 'studio1',
+                        displayName: 'Studio 1',
+                        comId: 'comId1',
+                    });
+                    await store.saveCustomDomain({
+                        id: 'customDomain1',
+                        studioId: 'studio1',
+                        domainName: 'bible.church.org',
+                        verificationKey: 'verificationKey',
+                        verified: true,
+                    });
+                });
+
+                function loginRequest(headers: GenericHttpHeaders) {
+                    return messageEvent(1, {
+                        type: 'http_request',
+                        id: 1,
+                        request: httpPost(
+                            `/api/v2/login`,
+                            JSON.stringify({
+                                address: 'custom@example.com',
+                                addressType: 'email',
+                            }),
+                            headers
+                        ),
+                    });
+                }
+
+                function getResponse() {
+                    const message = getWebsocketHttpResponse(
+                        websocketMessenger,
+                        connectionId,
+                        1
+                    );
+                    return {
+                        statusCode: message.response.statusCode,
+                        body: JSON.parse(message.response.body as string),
+                    };
+                }
+
+                it('should allow login procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({}),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    const response = getResponse();
+                    expect(response).toEqual({
+                        statusCode: 200,
+                        body: expect.objectContaining({ success: true }),
+                    });
+
+                    const user = await store.findUser(response.body.userId);
+                    expect(user?.loginStudioId).toBe('studio1');
+                });
+
+                it('should not allow other account procedures when the connection comes from a verified custom domain', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            messageEvent(1, {
+                                type: 'http_request',
+                                id: 1,
+                                request: httpPost(
+                                    `/api/v2/email/valid`,
+                                    JSON.stringify({
+                                        email: 'custom@example.com',
+                                    }),
+                                    {}
+                                ),
+                            }),
+                            undefined,
+                            customOrigin
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should use the origin of the connection instead of the origin header in the message', async () => {
+                    await server.handleWebsocketRequest(
+                        wsMessage(
+                            connectionId,
+                            loginRequest({ origin: customOrigin }),
+                            undefined,
+                            'https://unknown.example.com'
+                        )
+                    );
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                });
+
+                it('should ignore the host header in the message when the connection has no origin', async () => {
+                    await server.handleWebsocketRequest({
+                        ...wsMessage(
+                            connectionId,
+                            loginRequest({ host: 'bible.church.org' })
+                        ),
+                        origin: undefined,
+                    });
+
+                    expect(getResponse()).toEqual({
+                        statusCode: 403,
+                        body: INVALID_ORIGIN_RESULT,
+                    });
+                    expect(
+                        store.users.filter(
+                            (u) => u.email === 'custom@example.com'
+                        )
+                    ).toEqual([]);
+                });
+            });
+
             it('should send an HTTP request and return the response', async () => {
                 await server.handleWebsocketRequest(
                     wsMessage(

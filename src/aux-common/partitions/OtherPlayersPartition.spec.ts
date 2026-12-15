@@ -656,6 +656,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1095,6 +1096,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1369,6 +1371,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-server',
@@ -1411,6 +1414,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1532,6 +1536,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1625,6 +1630,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1632,6 +1638,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device2SessionId',
@@ -1639,6 +1646,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device3SessionId',
@@ -1743,6 +1751,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1750,6 +1759,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device2SessionId',
@@ -1757,6 +1767,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device3SessionId',
@@ -1820,6 +1831,7 @@ describe('OtherPlayersPartition', () => {
                         expect(connection.sentMessages.slice(1)).toEqual([
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device1SessionId',
@@ -1827,6 +1839,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device2SessionId',
@@ -1834,6 +1847,7 @@ describe('OtherPlayersPartition', () => {
                             },
                             {
                                 type: 'repo/watch_branch',
+                                protocol: 'updates',
                                 recordName: recordName,
                                 inst: 'inst',
                                 branch: 'testBranch-player-device3SessionId',

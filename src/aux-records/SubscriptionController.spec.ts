@@ -4488,6 +4488,28 @@ describe('SubscriptionController', () => {
                 expect(user.stripeCustomerId).toBeFalsy();
             });
 
+            it('should not allow service accounts to purchase subscriptions', async () => {
+                await store.saveUser({
+                    ...user,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+
+                const result = await controller.createManageSubscriptionLink({
+                    sessionKey,
+                    userId,
+                    subscriptionId: 'sub_1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+                expect(stripeMock.createCustomer).not.toHaveBeenCalled();
+                expect(stripeMock.createCheckoutSession).not.toHaveBeenCalled();
+            });
+
             it('should return a create subscription URL if the user has no stripe customer', async () => {
                 stripeMock.createCustomer.mockResolvedValueOnce({
                     id: 'stripe_customer',

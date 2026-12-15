@@ -80,6 +80,9 @@ export type KnownErrorCodes =
     | 'permission_already_exists'
     | 'comId_not_found'
     | 'comId_already_taken'
+    | 'comId_invalid'
+    | 'comId_reserved'
+    | 'domain_already_verified'
     | 'permission_not_found'
     | 'unacceptable_connection_token'
     | 'invalid_token'
@@ -105,7 +108,11 @@ export type KnownErrorCodes =
     | 'url_not_html'
     | 'site_rate_limited'
     | 'session_key_required_for_openid'
-    | 'shared_permission_expired';
+    | 'shared_permission_expired'
+    | 'invalid_signature'
+    | 'request_expired'
+    | 'request_replayed'
+    | 'no_subscribers';
 
 /**
  * Gets the status code that should be used for the given response.
@@ -201,6 +208,12 @@ export function getStatusCode(
             return 404;
         } else if (response.errorCode === 'comId_already_taken') {
             return 409;
+        } else if (response.errorCode === 'comId_invalid') {
+            return 400;
+        } else if (response.errorCode === 'comId_reserved') {
+            return 403;
+        } else if (response.errorCode === 'domain_already_verified') {
+            return 409;
         } else if (response.errorCode === 'permission_not_found') {
             return 404;
         } else if (response.errorCode === 'message_not_found') {
@@ -229,6 +242,14 @@ export function getStatusCode(
             return 401;
         } else if (response.errorCode === 'shared_permission_expired') {
             return 403;
+        } else if (response.errorCode === 'invalid_signature') {
+            return 401;
+        } else if (response.errorCode === 'request_expired') {
+            return 401;
+        } else if (response.errorCode === 'request_replayed') {
+            return 409;
+        } else if (response.errorCode === 'no_subscribers') {
+            return 404;
         } else {
             return 400;
         }

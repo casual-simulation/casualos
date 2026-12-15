@@ -79,6 +79,9 @@ export interface AuthStore {
      */
     findUserByPrivoServiceId(serviceId: string): Promise<AuthUser | null>;
 
+    /** Finds a PRIVO2 principal without matching legacy PRIVO identities. */
+    findUserByPrivo2ServiceId(serviceId: string): Promise<AuthUser | null>;
+
     /**
      * Finds a login request for the given user and request ID.
      * @param userId The ID of the user.
@@ -569,6 +572,11 @@ export interface AuthUser {
      */
     privoConsentUrl?: string;
 
+    /** PRIVO2 identifiers. Legacy PRIVO IDs are stored separately. */
+    privo2ServiceId?: string | null;
+    privo2GranterServiceId?: string | null;
+    privo2ConsentId?: string | null;
+
     /**
      * The privacy-related features that the user has access to.
      * If null or omitted, then the user has access to all features.
@@ -579,6 +587,21 @@ export interface AuthUser {
      * The role that the user has been assigned in the system.
      */
     role?: UserRole;
+
+    /**
+     * Whether this user is a service account.
+     *
+     * Service accounts are regular users (they never have a system role) that are created by trusted
+     * backend services through the createServiceAccount procedure.
+     * They are not able to login with email/SMS/WebAuthn/OpenID and can only get sessions through the issueServiceAccountSession procedure.
+     */
+    isServiceAccount?: boolean | null;
+
+    /**
+     * The ID of the service that created this service account.
+     * Only the keys of this service are able to issue sessions for the account.
+     */
+    serviceAccountServiceId?: string | null;
 
     /**
      * The rate at which the user is requesting payment (null if not yet specified)
@@ -959,6 +982,13 @@ export interface AuthSession {
      * Default is true.
      */
     revocable?: boolean;
+
+    /**
+     * The ID of the service account key that was used to issue this session.
+     * If the key is removed from the server's configuration, then the session will no longer be valid.
+     * Null or undefined for sessions that were not issued to a service account.
+     */
+    serviceAccountKeyId?: string | null;
 }
 
 /**

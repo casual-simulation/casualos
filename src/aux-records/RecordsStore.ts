@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import { z } from 'zod';
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import type { ComIdConfig, ComIdPlayerConfig } from './ComIdConfig';
 import type { PublicRecordKeyPolicy } from '@casual-simulation/aux-common';
 import type {
@@ -232,6 +233,25 @@ export interface RecordsStore {
     updateStudioHumeConfig(studioId: string, config: HumeConfig): Promise<void>;
 
     /**
+     * Gets the email server config for the studio with the given ID.
+     * Returns null if the studio does not have an email server.
+     * @param studioId The ID of the studio.
+     */
+    getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null>;
+
+    /**
+     * Updates the email server config for the studio with the given ID.
+     * @param studioId The ID of the studio that should be updated.
+     * @param config The config that should be saved for the studio. If null, then the email server is removed.
+     */
+    updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void>;
+
+    /**
      * Gets the studio with the given stripe account ID. Returns null if no studio has that stripe account ID.
      * @param accountId The ID of the stripe account.
      */
@@ -274,10 +294,79 @@ export interface RecordsStore {
     ): Promise<CustomDomainWithStudio | null>;
 
     /**
-     * Marks the custom domain with the given ID as verified.
-     * @param domainId The ID of the custom domain to mark as verified.
+     * Lists every custom domain (verified or not) that has the given domain name, across all studios.
+     *
+     * @param domainName The normalized domain name.
      */
-    markCustomDomainAsVerified(domainId: string): Promise<void>;
+    listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]>;
+
+    /**
+     * Lists the custom domains that are currently verified, ordered by ID.
+     * Used to periodically re-verify domains.
+     *
+     * @param afterId The ID of the domain that the list should start after. If null, then the list starts at the beginning.
+     * @param limit The maximum number of domains to return.
+     */
+    listVerifiedCustomDomains(
+        afterId: string | null,
+        limit: number
+    ): Promise<CustomDomain[]>;
+
+    /**
+     * Records the result of a verification check for the custom domain with the given ID.
+     *
+     * Implementations must ensure that a domain name can only be verified by one custom domain at a time.
+     * If another custom domain with the same domain name is already verified and update.verified is true, then this should throw an error.
+     *
+     * @param domainId The ID of the custom domain.
+     * @param update The verification status that should be saved.
+     */
+    updateCustomDomainVerification(
+        domainId: string,
+        update: CustomDomainVerificationUpdate
+    ): Promise<void>;
+
+    /**
+     * Sets the app config for the custom domain with the given ID.
+     * Does nothing if the custom domain does not exist.
+     *
+     * @param domainId The ID of the custom domain.
+     * @param appConfig The app config that should be saved. Null to clear it.
+     */
+    updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void>;
+}
+
+/**
+ * The schema-free JSON object that external apps can use to store per-domain settings.
+ *
+ * App configs are public. They are returned by the domain lookup endpoint and must not contain secrets.
+ */
+export type CustomDomainAppConfig = { [key: string]: unknown };
+
+/**
+ * Defines the verification status that should be saved for a custom domain.
+ */
+export interface CustomDomainVerificationUpdate {
+    /**
+     * Whether the custom domain is verified.
+     * Null if not verified.
+     */
+    verified: true | null;
+
+    /**
+     * The unix time in miliseconds that the domain was last checked.
+     */
+    lastCheckedAtMs: number;
+
+    /**
+     * The number of verification checks in a row that have failed.
+     */
+    consecutiveFailedChecks: number;
 }
 
 export interface CountRecordsFilter {
@@ -607,6 +696,12 @@ export interface ListedStudioAssignmentUser {
      * The ID of the privo service that the user is associated with.
      */
     privoServiceId: string | null;
+    privo2ServiceId?: string | null;
+
+    /**
+     * Whether the user is a service account.
+     */
+    isServiceAccount?: boolean | null;
 }
 
 /**
@@ -778,11 +873,36 @@ export interface CustomDomain {
      * Null if not verified.
      */
     verified: true | null;
+
+    /**
+     * The unix time in miliseconds that the domain's DNS records were last checked.
+     * Null or undefined if the domain has never been checked.
+     */
+    lastCheckedAtMs?: number | null;
+
+    /**
+     * The number of verification checks in a row that have failed.
+     * Reset to 0 whenever a check succeeds.
+     */
+    consecutiveFailedChecks?: number | null;
+
+    /**
+     * The app config for the domain.
+     * This is a schema-free JSON object that external apps that run on the domain can use to store their own settings.
+     * It is public and must not contain secrets.
+     * Null or undefined if the domain has no app config.
+     */
+    appConfig?: CustomDomainAppConfig | null;
 }
 
 export type ListedCustomDomain = Pick<
     CustomDomain,
-    'id' | 'domainName' | 'verified'
+    | 'id'
+    | 'domainName'
+    | 'verified'
+    | 'lastCheckedAtMs'
+    | 'consecutiveFailedChecks'
+    | 'appConfig'
 >;
 
 export interface CustomDomainWithStudio extends CustomDomain {

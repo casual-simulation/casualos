@@ -75,6 +75,124 @@
     -   `POST /api/v2/login/openid` (`requestOpenIDLogin`) now accepts optional `comId` and `customDomain` parameters. They work the same way as they do for email/SMS logins: `comId` takes precedence, and a `customDomain` is only used if it is verified.
     -   Added the `comIds` option to `serverConfig.openid.providers[]`. Set it to `true` to allow any comId, or to a list of comIds that are allowed. Defaults to `false`, which means the provider can only be used for accounts that are not tied to a studio. Custom domain logins are checked against the comId of the studio that owns the domain.
     -   OpenID identities are now scoped to the studio they are linked in, so the same OpenID account can have a separate CasualOS account in each studio (like how email addresses work). Session keys for accounts in a different studio are ignored when linking.
+-   Apps on verified custom domains can now sign users in ([#899](https://github.com/casual-simulation/casualos/issues/899)).
+    -   `requestLogin`, `completeLogin`, `getUserInfo`, `listSessions`, `replaceSession`, `revokeSession` and `revokeAllSessions` now accept requests from verified custom domains as well as from `ALLOWED_ORIGINS`. Other account endpoints are unchanged.
+    -   A login started from a verified custom domain always goes to the user pool of the studio that owns the domain. A login from that domain that asks for a different `comId`, `loginStudioId` or `customDomain` is rejected with `invalid_origin`.
+    -   `completeLogin` from a verified custom domain only completes logins for users in that domain's studio.
+    -   Added the `'login'` option for procedure origins, which allows the configured account origins and verified custom domains.
+-   Added the `strictCustomDomain` option to `requestLogin` ([#908](https://github.com/casual-simulation/casualos/issues/908)).
+    -   When `true`, a login whose `customDomain` is not a verified custom domain fails with `not_found` and creates no user, instead of falling back to `loginStudioId` or the global user pool.
+    -   Defaults to `true`, so logins never silently land in the wrong user pool. Pass `false` only when `customDomain` is a guess.
+    -   The auth site passes `false`, because it sends the referrer's hostname as `customDomain`, which usually isn't a custom domain. Clients that call `requestLogin` directly with an unverified `customDomain` will now get `not_found` unless they pass `strictCustomDomain: false`.
+-   Verified custom domains are now re-checked periodically ([#902](https://github.com/casual-simulation/casualos/issues/902)).
+    -   A scheduled background job re-runs DNS verification for every verified domain (daily at 4:07am by default) and records when each domain was last checked and how many checks in a row have failed.
+    -   A domain that fails a set number of checks in a row (3 by default) is marked as unverified, so it is no longer trusted for allowed origins, comID login routing, web config or the web manifest. A single failed check, such as a temporary DNS outage, does not unverify a domain.
+    -   Configure the job with `serverConfig.jobs.customDomains`. Set `jobs.customDomains.reverify` to `null` to disable it, or set `jobs.customDomains.reverify.jobTemplate.data.maxConsecutiveFailures` to change the number of failed checks allowed.
+    -   `listCustomDomains` now returns `lastCheckedAtMs` and `consecutiveFailedChecks` for each domain, and the Custom Domains dialog shows when each domain was last checked and whether its checks are failing.
+    -   Added the `lastCheckedAt` and `consecutiveFailedChecks` columns to the `CustomDomain` table.
+-   Added the `comId` option to `addStudioMember` (`POST /api/v2/studios/members`).
+    -   When provided, adding a member by email or phone number (or Privo lookup) only finds users that belong to the given comID. If no user with that address exists in the comID, then `user_not_found` is returned.
+    -   When omitted, only users that belong to the primary instance are found by email or phone number.
+    -   Returns `comId_not_found` if the given comID does not exist.
+    -   The auth site now sends the comID it is being accessed with when adding studio members.
+-   Added `GET /api/v2/domains?hostname=<hostname>` (`getCustomDomain`) for apps that use CasualOS as a backend and need to know which studio owns the domain they are served on ([#905](https://github.com/casual-simulation/casualos/issues/905)).
+    -   Open to any origin. For a verified custom domain it returns the `domainName`, `studioId`, `comId`, `displayName` and `logoUrl` of the studio that owns it.
+    -   Returns `not_found` for unknown and unverified domains, without saying whether an unverified domain with the name exists.
+-   Custom domains can now hold an `appConfig` for external apps that run on them ([#906](https://github.com/casual-simulation/casualos/issues/906)).
+    -   `appConfig` is an optional, schema-free JSON object of up to 16 KB that apps can use to keep their own per-domain settings (for example, which customization record to show on `bible.church.org`), instead of running a separate registry next to CasualOS.
+    -   Added `PUT /api/v2/studios/domains/appConfig` (`updateCustomDomainAppConfig`), which takes a `customDomainId` and an `appConfig`. Pass `null` (or omit `appConfig`) to clear it. Only admins of the studio that owns the domain can update it.
+    -   `GET /api/v2/domains` returns the `appConfig` of verified domains, and `listCustomDomains` returns the `appConfig` of each domain.
+    -   The Custom Domains dialog now has an "Edit App Config" button for each domain.
+    -   **`appConfig` is public.** Anyone can read it through `GET /api/v2/domains`, so it must not contain secrets.
+    -   Added the `appConfig` column to the `CustomDomain` table.
+-   Added `GET /api/v2/domains/tls-allowed?domain=<hostname>` (`isTlsCertificateAllowed`) for use as the `ask` endpoint of on-demand TLS in reverse proxies like Caddy ([#907](https://github.com/casual-simulation/casualos/issues/907)).
+    -   Returns 200 for verified custom domains, for custom domains that are waiting for verification (as long as the studio that added them still has comID features), and for the server's own host names (the host names of `ALLOWED_ORIGINS`, `ALLOWED_API_ORIGINS` and the configured frontend, API and websocket origins).
+    -   Returns 404 for every other domain, so certificates can't be requested for arbitrary domains that point at the server.
+    -   Example Caddyfile:
+        ```caddy
+        {
+            on_demand_tls {
+                ask http://casualos:<port>/api/v2/domains/tls-allowed
+            }
+        }
+        https:// {
+            tls {
+                on_demand
+            }
+            reverse_proxy app:3002
+        }
+        ```
+-   Added service accounts, which let trusted backend services create regular user accounts and get short-lived sessions for them ([#940](https://github.com/casual-simulation/casualos/issues/940)).
+    -   Service accounts are regular users. They never have a system role (`superUser`, `system` or `moderator`), so they can only access what they are given permission to, for example by being added as a member of a studio.
+    -   Requests are authorized by ed25519 signatures. The service keeps its private key, and the server config only holds public keys, so the server can verify requests but can never make one.
+    -   Added the `createServiceAccount` (`POST /api/v2/serviceAccounts`) and `issueServiceAccountSession` (`POST /api/v2/serviceAccounts/sessions`) procedures. Both are signed with the `X-CasualOS-Key-Id`, `X-CasualOS-Timestamp` and `X-CasualOS-Signature` headers, need no session key, and are open to any origin.
+        -   The signed message is the UTF-8 bytes of `casualos-service-request-v1`, the audience, the key ID, the procedure name, the timestamp and the raw request body, joined with `\n`.
+        -   Requests are rejected when the timestamp is more than `maxClockSkewMs` (default 5 minutes) from the server's clock (`request_expired`), when the signature is missing or invalid (`invalid_signature`), or when their `requestId` was already used (`request_replayed`).
+    -   Service account sessions expire after `sessionLifetimeMs` (default 1 hour, at most 24 hours) and are revocable. They can't be replaced with `replaceSession`; services ask for a new session instead.
+    -   A key can only issue sessions for the service accounts of its own service. Removing a key from the config immediately rejects requests signed with it and the sessions that were issued with it.
+    -   Service accounts can't register WebAuthn authenticators, set an email address or phone number, or purchase subscriptions. Studio member lists mark them with `isServiceAccount: true`.
+    -   Added the `serviceAccounts` server config section (`audience`, `keys[]` with `keyId`, `serviceId`, `publicKey` and optional `allowedIpAddresses`, `maxClockSkewMs`, and `sessionLifetimeMs`). Request IDs are stored in Redis when it is configured.
+    -   Added the `casualos service-key generate` and `casualos service-key public-key` CLI commands for creating service keys.
+    -   Added `getPublicKeyV1()`, `verifyWithPublicKeyV1()`, `decryptPrivateKeyV1()` and `signWithPrivateKeyV1()` to `@casual-simulation/crypto`.
+    -   Added the `isServiceAccount` and `serviceAccountServiceId` columns to the `User` table and the `serviceAccountKeyId` column to the `AuthSession` table (with migrations for CockroachDB and SQLite).
+-   Added the `targetUserIds` option to `os.sendNotification()` and the `POST /api/v2/records/notification/send` endpoint.
+    -   When specified, the notification is only sent to subscribers who are one of the given users. Subscriptions that are not associated with a user (anonymous push subscriptions) are skipped.
+    -   Only the push notifications that are actually sent count against the `maxSentPushNotificationsPerPeriod` limit and the `creditFeePerPushNotificationSent` fee.
+    -   Between 1 and 1000 user IDs can be specified. If omitted, the notification is sent to all subscribers like before.
+    -   When `targetUserIds` is specified, the result includes `deliveredUserIds` (target users who received the notification on at least one device) and `skippedUserIds` (target users who didn't, because they aren't subscribed, have no active push subscriptions, or every push to them failed).
+    -   When none of the target users have an active push subscription, the request fails with the new `no_subscribers` error code (HTTP 404) and the notification is not recorded, counted against limits, or charged for.
+-   Added `custom_domain` records notifications for when a custom domain is created, verified, unverified, or deleted ([#909](https://github.com/casual-simulation/casualos/issues/909)).
+    -   They are sent through the existing system notification messengers (Slack, Telegram, etc.) and can be filtered with the `resources` and `actions` options of the notifications filter.
+    -   The notification includes the domain name, the domain ID (as `resourceId`), the studio ID, and the studio's comID.
+    -   `verified` is only sent when a domain changes from unverified to verified, and `unverified` is sent when the periodic re-verification job marks a domain as unverified.
+    -   A failure to send a notification is logged and does not fail the domain operation.
+-   Added custom login emails for comIDs ([#884](https://github.com/casual-simulation/casualos/issues/884)).
+    -   Studio admins can set the subject, plain-text body and an optional HTML body of the email that users get when they request a login code for the studio's comID (by comID, custom domain or login studio ID).
+    -   Templates support the `{{code}}`, `{{address}}`, `{{comId}}`, `{{studioName}}` and `{{expiresInMinutes}}` placeholders. The text and HTML bodies must include `{{code}}`, unknown placeholders are rejected, and placeholder values are HTML-escaped in the HTML body.
+    -   Added an editor with a placeholder list and a preview to the comID settings on the studio page.
+    -   Stored as `comIdConfig.loginEmail` and set with the `updateStudio` procedure (`PUT /api/v2/studios`).
+    -   Custom emails are controlled per subscription by the new `allowCustomEmails` option in the studio `comId` features. It defaults to `false`. Setting a login email requires comId features with `allowCustomEmails: true`, and if a studio's subscription stops allowing it, the default email is sent again. Clearing a login email is always allowed.
+    -   `updateStudio` now merges `comIdConfig` with the existing config instead of replacing it, so updating `allowedStudioCreators` keeps the login email (and vice versa).
+    -   `AuthMessenger.sendCode()` takes an optional `options.email` with the rendered email. `SimpleEmailServiceAuthMessenger` sends it instead of its configured content. `TextItAuthMessenger` ignores it and sends its normal message.
+    -   Studios can configure their own SMTP email server (host, port, TLS mode, username, password, from address and display name) that their custom emails are sent through.
+        -   Added the `emailServerConfig` property to the `updateStudio` procedure (`PUT /api/v2/studios`). Set it to `null` to remove the server. Setting it requires `allowCustomEmails`.
+        -   The password is never returned. `getStudio` returns the rest of the server settings to studio admins only. When updating, the password can be omitted to keep the saved one, but only if the host, port and username stay the same, so that a saved password can't be sent to a different server.
+        -   Only ports 25, 465, 587 and 2525 are allowed, TLS is always required (implicit TLS or STARTTLS), and the server refuses to connect to hosts that resolve to private, loopback, link-local or other non-public addresses.
+        -   If the studio's email server fails, the default email is sent instead so that users can still sign in.
+        -   Added the `emailServerConfig` column to the `Studio` table (with migrations for CockroachDB and SQLite).
+    -   Added the `requireCustomEmailServer` option to the studio `comId` features. It defaults to `true`, which means custom emails are only sent once the studio has configured its own email server. Set it to `false` to let studios without their own server send custom emails from the server's email address.
+-   Added the `GET /api/v2/config/schema` endpoint, which returns the [JSON Schema](https://json-schema.org/) for the server config.
+    -   The endpoint is public and does not require a session key.
+    -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
+    -   Added `getServerConfigJsonSchema()` to `@casual-simulation/aux-records`.
+
+### :bug: Bug Fixes
+
+-   Fixed an issue where the inst records client would send a separate `repo/add_updates` message for every unacknowledged update when reconnecting to (or resending updates to) the server. A client that had built up a lot of updates while offline could overwhelm and crash the server when it reconnected. The client now batches all pending updates for a branch into a single `repo/add_updates` message. For branches that use the yjs `updates` protocol, the pending updates are also merged into a single yjs update on the client before they are sent.
+-   Fixed an issue where the inst records client would try to send updates over a disconnected socket instead of holding them until it reconnects. The check that skips sending while disconnected compared the branch name against the full record/inst/branch key, so it never matched.
+-   Fixed websocket connections ignoring the `server.proxy.trust` setting. The client IP address of a websocket connection (used for rate limiting and logging) was always the address of the closest proxy, so all clients behind a load balancer or ingress shared one rate limit. Websocket connections now get their client IP address the same way HTTP requests do, by following the `X-Forwarded-For` header through trusted proxies.
+-   Fixed an issue where an error while handling a websocket connect, message, or disconnect (for example a database connection pool timeout) would crash the server with an unhandled promise rejection. These errors are now caught and logged.
+-   Fixed the `20261209120000_add_service_accounts` and `20261209120000_custom_domain_app_config` migrations failing on CockroachDB with `P3018` / error code `57000` because the `User`, `AuthSession`, and `CustomDomain` tables were schema locked. The migrations now unlock the tables before changing them and lock them again afterwards.
+-   Custom domain verification now proves which studio owns the domain ([#901](https://github.com/casual-simulation/casualos/issues/901)).
+    -   A domain is only verified when a TXT record with the studio's verification value exists. A CNAME record that points to the server is no longer enough, because it is the same for every studio.
+    -   The TXT record now goes on its own name, `_casualos-verification.<domain>`, so that it doesn't conflict with the CNAME record on the domain ([#837](https://github.com/casual-simulation/casualos/issues/837)). TXT records placed on the domain itself are still accepted.
+    -   `addCustomDomain` now returns the `name` and `purpose` (`verification` or `routing`) of each DNS record.
+    -   `addCustomDomain` and `verifyCustomDomain` now fail with `domain_already_verified` when another studio has already verified the domain. The database already only allows one verified custom domain per domain name, and the in-memory store now enforces this too.
+    -   Domains that were verified with only a CNAME record will be unverified by the re-verification job unless the TXT record is added.
+-   Fixed `verifyCustomDomain` failing with a server error when the domain had no TXT records or no CNAME record. Missing records are now treated as empty, and the error message says which records were not found ([#903](https://github.com/casual-simulation/casualos/issues/903)).
+-   Custom domain names are now normalized when they are added and looked up: they are lower-cased, a trailing dot is removed and internationalized names are converted to punycode. `addCustomDomain` now rejects values that aren't valid host names, such as values with a scheme, port, path or wildcard, and IP addresses ([#904](https://github.com/casual-simulation/casualos/issues/904)).
+    -   Added a database migration that normalizes the names of existing custom domains (lower-cased, surrounding whitespace and a trailing dot removed). Internationalized names that were stored before normalization are not converted to punycode by the migration.
+    -   If a studio has several domains whose names only differ by their normalization, then only one is kept (the verified one, then the already normalized one, then the oldest). If several studios have verified such names, then only one stays verified (the already normalized one, then the oldest).
+    -   `requestOpenIDLogin` now normalizes `customDomain` before looking it up.
+-   Checked how websocket connections handle apps on custom domains ([#911](https://github.com/casual-simulation/casualos/issues/911)).
+    -   Websocket connections are accepted from any origin. This is intended: websocket connections are authenticated with a connection token that the client sends in its login message, never with cookies, so a page on another site can't use a visitor's credentials by opening a connection. An `Origin` check would also not stop non-browser clients, which can send any origin.
+    -   HTTP requests sent over a websocket connection (`http_request` messages) get the same origin checks as normal HTTP requests, using the origin of the websocket connection. So apps on verified custom domains can use `api` and login procedures over websockets, and other account procedures are refused, just like over HTTP.
+    -   Fixed HTTP requests sent over a websocket connection using the `host` header from the message. When the connection had no origin, a client could set the `host` header to a verified custom domain to make the server treat the request as coming from that domain, for example to sign in to that domain's studio. The `host` and `origin` headers in the message are now ignored.
+-   Fixed CockroachDB migrations failing with `P3018` / error code `57000` ("this schema change is disallowed because table is locked") on CockroachDB versions that create tables with `schema_locked` turned on.
+    -   The `add_proxy_records`, `add_openid_nonce`, `add_shared_permissions`, `add_openid_login_studio`, `add_privo2_accounts` and `custom_domain_reverification` migrations now unlock each table before changing its schema and lock it again afterwards.
+-   Fixed the Deploy workflow sometimes producing a broken `pnpm-lock.yaml` when it merges the source branch into the target branch (for example `develop` into `staging`), which made releases fail.
+    -   The merge now takes the source branch's `pnpm-lock.yaml` as a whole instead of merging it hunk by hunk with `-X theirs`. `lerna version` then updates it for the new package versions.
+    -   The workflow now runs `pnpm install --frozen-lockfile` before pushing, so a lockfile that doesn't install is never pushed to the target branch.
 
 ### :bug: Bug Fixes
 

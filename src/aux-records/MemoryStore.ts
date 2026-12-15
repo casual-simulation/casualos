@@ -15,6 +15,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import { cloneDeep, orderBy, sortBy } from 'es-toolkit/compat';
 import { type RegexRule } from './Utils';
 import type {
@@ -57,6 +58,8 @@ import type {
     LoomConfig,
     HumeConfig,
     CustomDomain,
+    CustomDomainVerificationUpdate,
+    CustomDomainAppConfig,
     CustomDomainWithStudio,
 } from './RecordsStore';
 import { v4 as uuid } from 'uuid';
@@ -273,6 +276,8 @@ export class MemoryStore
     private _sharedPermissions: SharedPermission[] = [];
     private _studioLoomConfigs: Map<string, LoomConfig> = new Map();
     private _studioHumeConfigs: Map<string, HumeConfig> = new Map();
+    private _studioEmailServerConfigs: Map<string, StudioEmailServerConfig> =
+        new Map();
 
     private _loadedPackages: Map<string, LoadedPackage> = new Map();
 
@@ -658,8 +663,39 @@ export class MemoryStore
             verificationKey: domain.verificationKey,
             verified: domain.verified,
             expectedHostName: domain.expectedHostName,
+            lastCheckedAtMs: domain.lastCheckedAtMs,
+            consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: domain.appConfig,
             studio,
         };
+    }
+
+    async listCustomDomainsByName(
+        domainName: string
+    ): Promise<CustomDomainWithStudio[]> {
+        const results: CustomDomainWithStudio[] = [];
+        for (let domain of this._customDomains) {
+            if (domain.domainName !== domainName) {
+                continue;
+            }
+            const studio = await this.getStudioById(domain.studioId);
+            if (!studio) {
+                continue;
+            }
+            results.push({
+                id: domain.id,
+                domainName: domain.domainName,
+                studioId: domain.studioId,
+                verificationKey: domain.verificationKey,
+                verified: domain.verified,
+                expectedHostName: domain.expectedHostName,
+                lastCheckedAtMs: domain.lastCheckedAtMs,
+                consecutiveFailedChecks: domain.consecutiveFailedChecks,
+                appConfig: domain.appConfig,
+                studio,
+            });
+        }
+        return results;
     }
 
     async getCustomDomainById(
@@ -682,18 +718,69 @@ export class MemoryStore
             verificationKey: domain.verificationKey,
             verified: domain.verified,
             expectedHostName: domain.expectedHostName,
+            lastCheckedAtMs: domain.lastCheckedAtMs,
+            consecutiveFailedChecks: domain.consecutiveFailedChecks,
+            appConfig: domain.appConfig,
             studio,
         };
     }
 
-    async markCustomDomainAsVerified(domainId: string): Promise<void> {
+    async listVerifiedCustomDomains(
+        afterId: string | null,
+        limit: number
+    ): Promise<CustomDomain[]> {
+        return sortBy(
+            this._customDomains.filter(
+                (d) =>
+                    d.verified === true && (afterId === null || d.id > afterId)
+            ),
+            (d) => d.id
+        ).slice(0, limit);
+    }
+
+    async updateCustomDomainVerification(
+        domainId: string,
+        update: CustomDomainVerificationUpdate
+    ): Promise<void> {
         const index = this._customDomains.findIndex((d) => d.id === domainId);
-        if (index >= 0) {
-            this._customDomains[index] = {
-                ...this._customDomains[index],
-                verified: true,
-            };
+        if (index < 0) {
+            return;
         }
+        const domain = this._customDomains[index];
+        if (update.verified === true) {
+            const conflict = this._customDomains.find(
+                (d) =>
+                    d.id !== domainId &&
+                    d.domainName === domain.domainName &&
+                    d.verified === true
+            );
+            if (conflict) {
+                // Mirrors the unique (domainName, verified) constraint in the database.
+                throw new Error(
+                    'Unique constraint failed: a verified custom domain with the same domain name already exists.'
+                );
+            }
+        }
+        this._customDomains[index] = {
+            ...domain,
+            verified: update.verified,
+            lastCheckedAtMs: update.lastCheckedAtMs,
+            consecutiveFailedChecks: update.consecutiveFailedChecks,
+        };
+    }
+
+    async updateCustomDomainAppConfig(
+        domainId: string,
+        appConfig: CustomDomainAppConfig | null
+    ): Promise<void> {
+        const index = this._customDomains.findIndex((d) => d.id === domainId);
+        if (index < 0) {
+            return;
+        }
+        this._customDomains[index] = {
+            ...this._customDomains[index],
+            appConfig: appConfig ? cloneDeep(appConfig) : null,
+        };
     }
 
     async createExternalPayout(payout: ExternalPayout): Promise<void> {
@@ -1233,6 +1320,10 @@ export class MemoryStore
                     email: user.email,
                     phoneNumber: user.phoneNumber,
                     privoServiceId: user.privoServiceId,
+                    privo2ServiceId: user.privo2ServiceId,
+                    ...(user.isServiceAccount
+                        ? { isServiceAccount: true }
+                        : {}),
                 },
             });
         }
@@ -1279,6 +1370,23 @@ export class MemoryStore
         config: HumeConfig
     ): Promise<void> {
         this._studioHumeConfigs.set(studioId, config);
+    }
+
+    async getStudioEmailServerConfig(
+        studioId: string
+    ): Promise<StudioEmailServerConfig | null> {
+        return this._studioEmailServerConfigs.get(studioId) ?? null;
+    }
+
+    async updateStudioEmailServerConfig(
+        studioId: string,
+        config: StudioEmailServerConfig | null
+    ): Promise<void> {
+        if (config) {
+            this._studioEmailServerConfigs.set(studioId, config);
+        } else {
+            this._studioEmailServerConfigs.delete(studioId);
+        }
     }
 
     async getUserPrivacyFeatures(userId: string): Promise<UserPrivacyFeatures> {
@@ -1836,6 +1944,16 @@ export class MemoryStore
     }
 
     async saveNewUser(user: AuthUser): Promise<SaveNewUserResult> {
+        if (
+            user.privo2ServiceId &&
+            this._users.some((u) => u.privo2ServiceId === user.privo2ServiceId)
+        ) {
+            return {
+                success: false,
+                errorCode: 'user_already_exists',
+                errorMessage: 'The user already exists.',
+            };
+        }
         let index = this._users.findIndex(
             (u) =>
                 ((!!user.email && u.email === user.email) ||
@@ -1906,6 +2024,10 @@ export class MemoryStore
     async findUserByPrivoServiceId(serviceId: string): Promise<AuthUser> {
         const user = this._users.find((u) => u.privoServiceId === serviceId);
         return user;
+    }
+
+    async findUserByPrivo2ServiceId(serviceId: string): Promise<AuthUser> {
+        return this._users.find((u) => u.privo2ServiceId === serviceId);
     }
 
     async findLoginRequest(

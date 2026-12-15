@@ -21,10 +21,12 @@ import type {
     RelyingParty,
     RequestWebAuthnLoginSuccess,
     RequestWebAuthnRegistrationSuccess,
+    IssueServiceAccountSessionSuccess,
 } from './AuthController';
 import {
     AuthController,
     findRelyingPartyForOrigin,
+    INVALID_REQUEST_ERROR_MESSAGE,
     getPrivacyFeaturesFromPermissions,
     INVALID_KEY_ERROR_MESSAGE,
     INVALID_TOKEN_ERROR_MESSAGE,
@@ -39,6 +41,7 @@ import {
     formatV1SessionKey,
     generateV1ConnectionToken,
 } from '@casual-simulation/aux-common';
+import { MemoryCustomEmailSender } from './MemoryCustomEmailSender';
 import { MemoryAuthMessenger } from './MemoryAuthMessenger';
 import { v4 as uuid } from 'uuid';
 import { randomBytes } from 'tweetnacl';
@@ -395,6 +398,429 @@ describe('AuthController', () => {
             );
 
             expect(session).toBeFalsy();
+        });
+    });
+
+    describe('service accounts', () => {
+        const sessionIdBytes = new Uint8Array([7, 8, 9]);
+        const sessionSecretBytes = new Uint8Array([10, 11, 12]);
+        const connectionSecretBytes = new Uint8Array([11, 12, 13]);
+
+        function mockSessionBytes() {
+            randomBytesMock
+                .mockReturnValueOnce(sessionIdBytes)
+                .mockReturnValueOnce(sessionSecretBytes)
+                .mockReturnValueOnce(connectionSecretBytes);
+        }
+
+        beforeEach(() => {
+            controller.serviceAccountKeyIds = ['key1', 'key2'];
+        });
+
+        describe('createServiceAccount()', () => {
+            it('should create a regular user that is marked as a service account', async () => {
+                uuidMock.mockReturnValueOnce('uuid1');
+
+                const result = await controller.createServiceAccount({
+                    serviceId: 'service1',
+                    name: 'My Importer',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'uuid1',
+                });
+
+                const user = await store.findUser('uuid1');
+                expect(user).toEqual({
+                    id: 'uuid1',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+                expect(user.role).toBeUndefined();
+
+                // No session is created
+                expect(
+                    store.sessions.filter((s) => s.userId === 'uuid1')
+                ).toEqual([]);
+            });
+
+            it('should reject empty service IDs', async () => {
+                const result = await controller.createServiceAccount({
+                    serviceId: '',
+                    name: 'My Importer',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should reject empty names', async () => {
+                const result = await controller.createServiceAccount({
+                    serviceId: 'service1',
+                    name: '',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: expect.any(String),
+                });
+            });
+        });
+
+        describe('issueServiceAccountSession()', () => {
+            beforeEach(async () => {
+                await store.saveUser({
+                    id: 'serviceUser',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                });
+
+                await store.saveUser({
+                    id: 'normalUser',
+                    email: 'test@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+            });
+
+            it('should issue a short-lived revocable session', async () => {
+                nowMock.mockReturnValue(1000);
+                mockSessionBytes();
+
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                    sessionKey: formatV1SessionKey(
+                        'serviceUser',
+                        fromByteArray(sessionIdBytes),
+                        fromByteArray(sessionSecretBytes),
+                        3601000
+                    ),
+                    connectionKey: formatV1ConnectionKey(
+                        'serviceUser',
+                        fromByteArray(sessionIdBytes),
+                        fromByteArray(connectionSecretBytes),
+                        3601000
+                    ),
+                    expireTimeMs: 3601000,
+                });
+
+                const session = await store.findSession(
+                    'serviceUser',
+                    fromByteArray(sessionIdBytes)
+                );
+                expect(session).toEqual({
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    secretHash: expect.any(String),
+                    requestId: null,
+                    connectionSecret: fromByteArray(connectionSecretBytes),
+                    grantedTimeMs: 1000,
+                    expireTimeMs: 3601000,
+                    revokeTimeMs: null,
+                    previousSessionId: null,
+                    nextSessionId: null,
+                    ipAddress: '127.0.0.1',
+                    revocable: true,
+                    serviceAccountKeyId: 'key1',
+                });
+            });
+
+            it('should not issue sessions for normal users', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'normalUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+                expect(
+                    store.sessions.filter((s) => s.userId === 'normalUser')
+                ).toEqual([]);
+            });
+
+            it('should not issue sessions for service accounts of other services', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service2',
+                    keyId: 'key2',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not issue sessions for users that do not exist', async () => {
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'missing',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not issue sessions for banned service accounts', async () => {
+                const user = await store.findUser('serviceUser');
+                await store.saveUser({
+                    ...user,
+                    banTimeMs: 100,
+                    banReason: 'terms_of_service_violation',
+                });
+
+                const result = await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_is_banned',
+                    errorMessage: expect.any(String),
+                    banReason: 'terms_of_service_violation',
+                });
+            });
+
+            it('should require a positive lifetime', async () => {
+                for (let lifetimeMs of [0, -1, NaN, Infinity, null]) {
+                    const result = await controller.issueServiceAccountSession({
+                        userId: 'serviceUser',
+                        serviceId: 'service1',
+                        keyId: 'key1',
+                        lifetimeMs: lifetimeMs as any,
+                        ipAddress: '127.0.0.1',
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage: expect.any(String),
+                    });
+                }
+            });
+        });
+
+        describe('sessions', () => {
+            let sessionKey: string;
+            let connectionKey: string;
+
+            beforeEach(async () => {
+                await store.saveUser({
+                    id: 'serviceUser',
+                    name: 'My Importer',
+                    email: null,
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    isServiceAccount: true,
+                    serviceAccountServiceId: 'service1',
+                    // Even if a role is somehow assigned, it must be ignored.
+                    role: 'superUser',
+                });
+
+                nowMock.mockReturnValue(1000);
+                mockSessionBytes();
+
+                const result = (await controller.issueServiceAccountSession({
+                    userId: 'serviceUser',
+                    serviceId: 'service1',
+                    keyId: 'key1',
+                    lifetimeMs: 3600000,
+                    ipAddress: '127.0.0.1',
+                })) as IssueServiceAccountSessionSuccess;
+                expect(result.success).toBe(true);
+                sessionKey = result.sessionKey;
+                connectionKey = result.connectionKey;
+            });
+
+            it('should validate the session without any system role', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    allSessionsRevokedTimeMs: null,
+                    privacyFeatures: undefined,
+                    role: 'none',
+                    isServiceAccount: true,
+                });
+            });
+
+            it('should expire the session after its lifetime', async () => {
+                nowMock.mockReturnValue(3601000);
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'session_expired',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should reject the session after its key is removed', async () => {
+                nowMock.mockReturnValue(2000);
+                controller.serviceAccountKeyIds = ['key2'];
+
+                const result = await controller.validateSessionKey(sessionKey);
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'invalid_key',
+                    errorMessage: INVALID_KEY_ERROR_MESSAGE,
+                });
+            });
+
+            it('should reject connection tokens after the key is removed', async () => {
+                nowMock.mockReturnValue(2000);
+                const token = generateV1ConnectionToken(
+                    connectionKey,
+                    'connectionId',
+                    'recordName',
+                    'inst'
+                );
+
+                const valid = await controller.validateConnectionToken(token);
+                expect(valid.success).toBe(true);
+
+                controller.serviceAccountKeyIds = null;
+
+                const result = await controller.validateConnectionToken(token);
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'invalid_token',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should be revocable', async () => {
+                nowMock.mockReturnValue(2000);
+                const revoke = await controller.revokeSession({
+                    userId: 'serviceUser',
+                    sessionId: fromByteArray(sessionIdBytes),
+                    sessionKey,
+                });
+                expect(revoke.success).toBe(true);
+
+                nowMock.mockReturnValue(3000);
+                const result = await controller.validateSessionKey(sessionKey);
+                expect(result.success).toBe(false);
+            });
+
+            it('should not allow the session to be replaced', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.replaceSession({
+                    sessionKey,
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
+
+            it('should not allow the service account to set an email address or phone number', async () => {
+                nowMock.mockReturnValue(2000);
+                for (let update of [
+                    { email: 'test@example.com' },
+                    { phoneNumber: '+15555555555' },
+                ]) {
+                    const result = await controller.updateUserInfo({
+                        userId: 'serviceUser',
+                        sessionKey,
+                        update,
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage: expect.any(String),
+                    });
+                }
+
+                const user = await store.findUser('serviceUser');
+                expect(user.email).toBe(null);
+                expect(user.phoneNumber).toBe(null);
+            });
+
+            it('should allow the service account to change its name', async () => {
+                nowMock.mockReturnValue(2000);
+                const result = await controller.updateUserInfo({
+                    userId: 'serviceUser',
+                    sessionKey,
+                    update: {
+                        name: 'New Name',
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    userId: 'serviceUser',
+                });
+
+                const user = await store.findUser('serviceUser');
+                expect(user.name).toBe('New Name');
+            });
+
+            it('should not allow the service account to register a WebAuthn authenticator', async () => {
+                const result = await controller.requestWebAuthnRegistration({
+                    userId: 'serviceUser',
+                    originOrHost: relyingParty.origin,
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage: expect.any(String),
+                });
+            });
         });
     });
 
@@ -1142,6 +1568,701 @@ describe('AuthController', () => {
             expect(randomBytesMock).toHaveBeenCalledWith(4);
         });
 
+        describe('custom login emails', () => {
+            const salt = new Uint8Array([1, 2, 3]);
+            const code = new Uint8Array([4, 5, 6, 7]);
+            let emailSender: MemoryCustomEmailSender;
+
+            beforeEach(async () => {
+                emailSender = new MemoryCustomEmailSender();
+                controller = new AuthController(
+                    store,
+                    messenger,
+                    store,
+                    store,
+                    privoClient,
+                    [relyingParty],
+                    genericOpenIDClient,
+                    null,
+                    emailSender
+                );
+
+                store.subscriptionConfiguration.defaultFeatures.studio.comId = {
+                    allowed: true,
+                    allowCustomEmails: true,
+                    requireCustomEmailServer: false,
+                };
+
+                await store.addStudio({
+                    id: 'studio1',
+                    displayName: 'Studio <1>',
+                    comId: 'comId1',
+                    comIdConfig: {
+                        allowedStudioCreators: 'only-members',
+                        loginEmail: {
+                            subject: 'Sign in to {{studioName}}',
+                            text: 'Your code for {{comId}} is {{code}}. It expires in {{expiresInMinutes}} minutes. Sent to {{address}}.',
+                            html: '<p>Your code is <b>{{ code }}</b>. Sent to {{address}} for {{studioName}}.</p>',
+                        },
+                    },
+                });
+
+                await store.addStudio({
+                    id: 'studio2',
+                    displayName: 'Studio 2',
+                    comId: 'comId2',
+                });
+
+                await store.saveCustomDomain({
+                    id: 'customdomain1',
+                    domainName: 'studio1.example.com',
+                    studioId: 'studio1',
+                    verificationKey: 'verification',
+                    verified: true,
+                });
+
+                nowMock.mockReturnValue(100);
+                randomBytesMock
+                    .mockReturnValueOnce(salt)
+                    .mockReturnValueOnce(code);
+                uuidMock.mockReturnValueOnce('uuid1');
+            });
+
+            const expectedEmail = () => ({
+                subject: 'Sign in to Studio <1>',
+                text: `Your code for comId1 is ${codeNumber(
+                    code
+                )}. It expires in 5 minutes. Sent to test&<b>@example.com.`,
+                html: `<p>Your code is <b>${codeNumber(
+                    code
+                )}</b>. Sent to test&amp;&lt;b&gt;@example.com for Studio &lt;1&gt;.</p>`,
+            });
+
+            it.each([
+                ['comId', { comId: 'comId1' }],
+                ['customDomain', { customDomain: 'studio1.example.com' }],
+                ['loginStudioId', { loginStudioId: 'studio1' }],
+            ] as const)(
+                'should send the studio login email when logging in by %s',
+                async (desc, extra) => {
+                    const response = await controller.requestLogin({
+                        address: 'test&<b>@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        ...extra,
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test&<b>@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                            options: {
+                                email: expectedEmail(),
+                            },
+                        },
+                    ]);
+                }
+            );
+
+            it('should send the default email when the studio has no custom login email', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId2',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should send the default email when not logging into a studio', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it('should not use the custom login email for phone numbers', async () => {
+                const response = await controller.requestLogin({
+                    address: '5555555555',
+                    addressType: 'phone',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: '5555555555',
+                        addressType: 'phone',
+                        code: codeNumber(code),
+                    },
+                ]);
+            });
+
+            it.each([
+                ['comId features are not allowed', { allowed: false }],
+                ['allowCustomEmails is omitted', { allowed: true }],
+                [
+                    'allowCustomEmails is false',
+                    { allowed: true, allowCustomEmails: false },
+                ],
+            ])(
+                'should send the default email when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        comIdFeatures;
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                }
+            );
+
+            it('should only send the text body when the template has no HTML body', async () => {
+                const studio = await store.getStudioById('studio1');
+                await store.updateStudio({
+                    ...studio,
+                    comIdConfig: {
+                        allowedStudioCreators: 'only-members',
+                        loginEmail: {
+                            subject: 'Sign in',
+                            text: 'Code: {{code}}',
+                        },
+                    },
+                });
+
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    comId: 'comId1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(messenger.messages).toEqual([
+                    {
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        code: codeNumber(code),
+                        options: {
+                            email: {
+                                subject: 'Sign in',
+                                text: `Code: ${codeNumber(code)}`,
+                            },
+                        },
+                    },
+                ]);
+            });
+
+            describe('email servers', () => {
+                const server = {
+                    host: 'smtp.example.com',
+                    port: 587,
+                    secure: false,
+                    username: 'user',
+                    password: 'password',
+                    fromAddress: 'login@studio1.example.com',
+                    fromName: 'Studio 1',
+                };
+
+                it('should send the custom email through the studio email server', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([]);
+                    expect(emailSender.emails).toEqual([
+                        {
+                            server,
+                            message: {
+                                to: 'test@example.com',
+                                subject: 'Sign in to Studio <1>',
+                                text: `Your code for comId1 is ${codeNumber(
+                                    code
+                                )}. It expires in 5 minutes. Sent to test@example.com.`,
+                                html: `<p>Your code is <b>${codeNumber(
+                                    code
+                                )}</b>. Sent to test@example.com for Studio &lt;1&gt;.</p>`,
+                            },
+                        },
+                    ]);
+                });
+
+                it('should send the default email when the email server fails', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+                    emailSender.result = {
+                        success: false,
+                        errorCode: 'email_server_error',
+                        errorMessage:
+                            'The email server could not send the email.',
+                    };
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(emailSender.emails).toHaveLength(1);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
+
+                it('should send the default email when the email server throws', async () => {
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+                    jest.spyOn(emailSender, 'sendEmail').mockRejectedValue(
+                        new Error('connection refused')
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
+
+                it.each([
+                    ['omitted', undefined],
+                    ['true', true],
+                ])(
+                    'should send the default email when requireCustomEmailServer is %s and the studio has no email server',
+                    async (desc, requireCustomEmailServer) => {
+                        store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                            {
+                                allowed: true,
+                                allowCustomEmails: true,
+                                ...(requireCustomEmailServer === undefined
+                                    ? {}
+                                    : { requireCustomEmailServer }),
+                            };
+
+                        const response = await controller.requestLogin({
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            ipAddress: '127.0.0.1',
+                            comId: 'comId1',
+                        });
+
+                        expect(response.success).toBe(true);
+                        expect(emailSender.emails).toEqual([]);
+                        expect(messenger.messages).toEqual([
+                            {
+                                address: 'test@example.com',
+                                addressType: 'email',
+                                code: codeNumber(code),
+                            },
+                        ]);
+                    }
+                );
+
+                it('should use the email server when requireCustomEmailServer is omitted and the studio has one', async () => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        {
+                            allowed: true,
+                            allowCustomEmails: true,
+                        };
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(messenger.messages).toEqual([]);
+                    expect(emailSender.emails).toHaveLength(1);
+                });
+
+                it('should not use the email server when custom emails are not allowed', async () => {
+                    store.subscriptionConfiguration.defaultFeatures.studio.comId =
+                        {
+                            allowed: true,
+                        };
+                    await store.updateStudioEmailServerConfig(
+                        'studio1',
+                        server
+                    );
+
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        comId: 'comId1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(emailSender.emails).toEqual([]);
+                    expect(messenger.messages).toEqual([
+                        {
+                            address: 'test@example.com',
+                            addressType: 'email',
+                            code: codeNumber(code),
+                        },
+                    ]);
+                });
+            });
+        });
+
+        describe('custom domains', () => {
+            beforeEach(async () => {
+                await store.addStudio({
+                    id: 'studio1',
+                    displayName: 'Studio 1',
+                    comId: 'comId1',
+                });
+                await store.addStudio({
+                    id: 'studio2',
+                    displayName: 'Studio 2',
+                    comId: 'comId2',
+                });
+
+                await store.saveCustomDomain({
+                    id: 'customdomain1',
+                    domainName: 'studio1.example.com',
+                    studioId: 'studio1',
+                    verificationKey: 'verification',
+                    verified: true,
+                });
+                await store.saveCustomDomain({
+                    id: 'customdomain2',
+                    domainName: 'unverified.example.com',
+                    studioId: 'studio1',
+                    verificationKey: 'verification',
+                    verified: null,
+                });
+
+                nowMock.mockReturnValue(100);
+                randomBytesMock
+                    .mockReturnValueOnce(new Uint8Array([1, 2, 3]))
+                    .mockReturnValueOnce(new Uint8Array([4, 5, 6, 7]));
+                uuidMock.mockReturnValueOnce('uuid1');
+            });
+
+            it.each([
+                ['unverified', 'unverified.example.com'],
+                ['unknown', 'missing.example.com'],
+                ['invalid', 'https://studio1.example.com/path'],
+            ])(
+                'should ignore %s custom domains when strictCustomDomain is false',
+                async (desc, customDomain) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        customDomain,
+                        strictCustomDomain: false,
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(store.users).toEqual([
+                        expect.objectContaining({
+                            id: 'uuid1',
+                            loginStudioId: undefined,
+                        }),
+                    ]);
+                }
+            );
+
+            it.each([
+                ['unverified', 'unverified.example.com'],
+                ['unknown', 'missing.example.com'],
+                ['invalid', 'https://studio1.example.com/path'],
+            ])(
+                'should reject %s custom domains by default',
+                async (desc, customDomain) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        customDomain,
+                    });
+
+                    expect(response).toEqual({
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage:
+                            'The specified custom domain was not found.',
+                    });
+                    expect(store.users).toEqual([]);
+                    expect(messenger.messages).toEqual([]);
+                }
+            );
+
+            it('should use loginStudioId when an unverified custom domain is ignored', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'unverified.example.com',
+                    strictCustomDomain: false,
+                    loginStudioId: 'studio2',
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio2',
+                    }),
+                ]);
+            });
+
+            it.each([
+                ['unverified', 'unverified.example.com'],
+                ['unknown', 'missing.example.com'],
+                ['invalid', 'https://studio1.example.com/path'],
+            ])(
+                'should reject %s custom domains when strictCustomDomain is true',
+                async (desc, customDomain) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        customDomain,
+                        strictCustomDomain: true,
+                    });
+
+                    expect(response).toEqual({
+                        success: false,
+                        errorCode: 'not_found',
+                        errorMessage:
+                            'The specified custom domain was not found.',
+                    });
+                    expect(store.users).toEqual([]);
+                    expect(messenger.messages).toEqual([]);
+                }
+            );
+
+            it('should allow verified custom domains when strictCustomDomain is true', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'studio1.example.com',
+                    strictCustomDomain: true,
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio1',
+                    }),
+                ]);
+            });
+
+            it('should return not_found for an unverified custom domain when strictCustomDomain is true and the request comes from a custom domain', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'unverified.example.com',
+                    strictCustomDomain: true,
+                    originStudioId: 'studio1',
+                });
+
+                expect(response).toEqual({
+                    success: false,
+                    errorCode: 'not_found',
+                    errorMessage: 'The specified custom domain was not found.',
+                });
+                expect(store.users).toEqual([]);
+            });
+
+            it('should allow strictCustomDomain with a custom domain that matches the origin studio', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'studio1.example.com',
+                    strictCustomDomain: true,
+                    originStudioId: 'studio1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio1',
+                    }),
+                ]);
+            });
+
+            it('should reject an ignored unverified custom domain when the request comes from a custom domain', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'unverified.example.com',
+                    strictCustomDomain: false,
+                    originStudioId: 'studio1',
+                });
+
+                expect(response).toEqual({
+                    success: false,
+                    errorCode: 'invalid_origin',
+                    errorMessage:
+                        'Logins from this domain can only be made for the comID that owns it.',
+                });
+                expect(store.users).toEqual([]);
+            });
+
+            it('should normalize the custom domain name', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    customDomain: 'Studio1.Example.com.',
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio1',
+                    }),
+                ]);
+            });
+
+            it('should use the origin studio when no studio is requested', async () => {
+                const response = await controller.requestLogin({
+                    address: 'test@example.com',
+                    addressType: 'email',
+                    ipAddress: '127.0.0.1',
+                    originStudioId: 'studio1',
+                });
+
+                expect(response.success).toBe(true);
+                expect(store.users).toEqual([
+                    expect.objectContaining({
+                        id: 'uuid1',
+                        loginStudioId: 'studio1',
+                    }),
+                ]);
+            });
+
+            it.each([
+                ['comId', { comId: 'comId1' }],
+                ['loginStudioId', { loginStudioId: 'studio1' }],
+                ['customDomain', { customDomain: 'studio1.example.com' }],
+            ] as const)(
+                'should allow a %s that matches the origin studio',
+                async (desc, studio) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        originStudioId: 'studio1',
+                        ...studio,
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(store.users).toEqual([
+                        expect.objectContaining({
+                            id: 'uuid1',
+                            loginStudioId: 'studio1',
+                        }),
+                    ]);
+                }
+            );
+
+            it.each([
+                ['comId', { comId: 'comId2' }],
+                ['loginStudioId', { loginStudioId: 'studio2' }],
+                ['customDomain', { customDomain: 'studio1.example.com' }],
+            ] as const)(
+                'should reject a %s that does not match the origin studio',
+                async (desc, studio) => {
+                    const response = await controller.requestLogin({
+                        address: 'test@example.com',
+                        addressType: 'email',
+                        ipAddress: '127.0.0.1',
+                        originStudioId:
+                            desc === 'customDomain' ? 'studio2' : 'studio1',
+                        ...studio,
+                    });
+
+                    expect(response).toEqual({
+                        success: false,
+                        errorCode: 'invalid_origin',
+                        errorMessage:
+                            'Logins from this domain can only be made for the comID that owns it.',
+                    });
+                    expect(store.users).toEqual([]);
+                    expect(messenger.messages).toEqual([]);
+                }
+            );
+        });
+
         it('should fail if the given email is longer than 200 characters long', async () => {
             const salt = new Uint8Array([1, 2, 3]);
             const code = new Uint8Array([4, 5, 6, 7]);
@@ -1512,6 +2633,74 @@ describe('AuthController', () => {
                         currentLoginRequestId: requestId,
                     },
                 ]);
+            });
+
+            describe('originStudioId', () => {
+                const requestId = fromByteArray(new Uint8Array([1, 2, 3]));
+                const code = codeNumber(new Uint8Array([4, 5, 6, 7]));
+
+                beforeEach(async () => {
+                    await store.saveUser({
+                        id: 'myid',
+                        email: type === 'email' ? address : null,
+                        phoneNumber: type === 'phone' ? address : null,
+                        currentLoginRequestId: requestId,
+                        allSessionRevokeTimeMs: undefined,
+                        loginStudioId: 'studio1',
+                    });
+
+                    await store.saveLoginRequest({
+                        userId: 'myid',
+                        requestId: requestId,
+                        secretHash: hashLowEntropyPasswordWithSalt(
+                            code,
+                            requestId
+                        ),
+                        expireTimeMs: 200,
+                        requestTimeMs: 100,
+                        completedTimeMs: null,
+                        attemptCount: 0,
+                        address,
+                        addressType: type,
+                        ipAddress: '127.0.0.1',
+                    });
+
+                    nowMock.mockReturnValue(150);
+                    randomBytesMock
+                        .mockReturnValueOnce(new Uint8Array([7, 8, 9]))
+                        .mockReturnValueOnce(new Uint8Array([10, 11, 12]))
+                        .mockReturnValueOnce(new Uint8Array([11, 12, 13]));
+                });
+
+                it('should complete the login if the user belongs to the origin studio', async () => {
+                    const response = await controller.completeLogin({
+                        userId: 'myid',
+                        requestId: requestId,
+                        code: code,
+                        ipAddress: '127.0.0.1',
+                        originStudioId: 'studio1',
+                    });
+
+                    expect(response.success).toBe(true);
+                    expect(store.sessions).toHaveLength(1);
+                });
+
+                it('should reject the login if the user belongs to a different studio', async () => {
+                    const response = await controller.completeLogin({
+                        userId: 'myid',
+                        requestId: requestId,
+                        code: code,
+                        ipAddress: '127.0.0.1',
+                        originStudioId: 'studio2',
+                    });
+
+                    expect(response).toEqual({
+                        success: false,
+                        errorCode: 'invalid_request',
+                        errorMessage: INVALID_REQUEST_ERROR_MESSAGE,
+                    });
+                    expect(store.sessions).toEqual([]);
+                });
             });
 
             it('should fail if the request doesnt exist', async () => {
@@ -3081,6 +4270,12 @@ describe('AuthController', () => {
                         true,
                         { customDomain: 'studio2.example.com' },
                         'studio2',
+                    ],
+                    [
+                        'custom domain that is not normalized',
+                        true,
+                        { customDomain: 'Studio1.Example.com.' },
+                        'studio1',
                     ],
                 ];
 

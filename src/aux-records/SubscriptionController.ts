@@ -1469,6 +1469,14 @@ export class SubscriptionController {
                 }
 
                 user = await this._authStore.findUser(keyResult.userId);
+                if (user?.isServiceAccount) {
+                    return {
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Service accounts cannot purchase subscriptions.',
+                    };
+                }
                 customerId = user.stripeCustomerId;
                 customerName = user.name;
                 customerEmail = user.email;
@@ -6207,7 +6215,8 @@ export interface CreateManageSubscriptionFailure {
         | 'unacceptable_studio_id'
         | 'unacceptable_request'
         | 'price_does_not_match'
-        | 'not_supported';
+        | 'not_supported'
+        | 'not_authorized';
 
     /**
      * The error message.

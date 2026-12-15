@@ -31,6 +31,9 @@ model User {
     privoServiceId String? @unique
     privoParentServiceId String?
     privoConsentUrl String?
+    privo2ServiceId String? @unique
+    privo2GranterServiceId String?
+    privo2ConsentId String?
 
     subscriptionInfoId String? @unique @db.Uuid
     subscriptionInfo Subscription? @relation(fields: [subscriptionInfoId], references: [id])
@@ -47,6 +50,11 @@ model User {
     allowPublicInsts Boolean?
 
     role String?
+
+    // Whether the user is a service account that was created by a trusted backend service.
+    isServiceAccount Boolean?
+    // The ID of the service that created the service account.
+    serviceAccountServiceId String?
 
     // The Studio that this user logs into.
     // Used to differentiate between users who belong to the primary instance
@@ -194,6 +202,9 @@ model AuthSession {
 
     revocable  Boolean?
 
+    // The ID of the service account key that issued the session.
+    serviceAccountKeyId String?
+
     requestId String?
     request LoginRequest? @relation(fields: [requestId], references: [requestId])
 
@@ -322,6 +333,10 @@ model Studio {
 
     // The hume apiKey and secretKey for this studio.
     humeConfig Json?
+
+    // The SMTP server that this studio uses to send its custom emails (host, port, credentials and sender).
+    // The password is never returned by the API.
+    emailServerConfig Json?
 
     records Record[]
     assignments StudioAssignment[]
@@ -1882,8 +1897,20 @@ model CustomDomain {
     expectedHostName String? @db.String(256)
 
     // Whether the domain has been verified
-    // Null if not yet verified
+    // Null if not yet verified.
+    // Only one custom domain can be verified for a domain name at a time (see the unique constraint below).
     verified Boolean?
+
+    // The last time that the domain's DNS records were checked
+    lastCheckedAt DateTime?
+
+    // The number of verification checks in a row that have failed
+    consecutiveFailedChecks Int @default(0)
+
+    // The schema-free JSON app config for the domain.
+    // External apps that run on the domain can use it to store their own settings.
+    // It is public (returned by the domain lookup endpoint) and must not contain secrets.
+    appConfig Json?
 
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt

@@ -158,6 +158,7 @@
         "mime": "2.4.6",
         "minio": "8.0.7",
         "mongodb": "3.6.2",
+        "nodemailer": "^10.6.7",
         "pify": "5.0.0",
         "posthog-js": "^1.310.2",
         "preact": "10.28.4",

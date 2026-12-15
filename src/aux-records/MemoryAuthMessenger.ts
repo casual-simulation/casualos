@@ -16,13 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import type { AddressType } from './AuthStore';
-import type { AuthMessenger, SendCodeResult } from './AuthMessenger';
+import type {
+    AuthMessenger,
+    SendCodeOptions,
+    SendCodeResult,
+} from './AuthMessenger';
 
 export class MemoryAuthMessenger implements AuthMessenger {
     private _messages: {
         address: string;
         addressType: AddressType;
         code: string;
+        options?: SendCodeOptions;
     }[] = [];
 
     get messages() {
@@ -36,12 +41,14 @@ export class MemoryAuthMessenger implements AuthMessenger {
     async sendCode(
         address: string,
         addressType: AddressType,
-        code: string
+        code: string,
+        options?: SendCodeOptions
     ): Promise<SendCodeResult> {
         this._messages.push({
             address,
             addressType,
             code,
+            ...(options ? { options } : {}),
         });
 
         return {

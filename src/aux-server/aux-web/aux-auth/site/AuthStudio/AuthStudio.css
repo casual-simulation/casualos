@@ -38,6 +38,22 @@ h2 {
     min-height: 300px;
 }
 
+.app-config-section {
+    margin-top: 30px;
+    padding: 20px;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+}
+
+.app-config-section h3 {
+    margin-top: 0;
+}
+
+.app-config-input {
+    font-family: monospace;
+    min-height: 160px;
+}
+
 .add-domain-section {
     margin-top: 30px;
     padding: 20px;
@@ -76,4 +92,53 @@ h2 {
 .dns-record strong {
     display: inline-block;
     width: 80px;
+}
+
+.service-account-label {
+    opacity: 0.7;
+    font-style: italic;
+}
+
+.login-email-dialog {
+    width: 90vw;
+    max-width: 900px;
+}
+
+.login-email-html {
+    font-family: monospace;
+}
+
+.login-email-placeholders code {
+    white-space: nowrap;
+}
+
+.login-email-preview {
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 4px;
+    padding: 8px;
+}
+
+.login-email-preview-subject {
+    margin-bottom: 8px;
+}
+
+.login-email-preview-html {
+    width: 100%;
+    height: 320px;
+    border: none;
+    background: white;
+}
+
+.login-email-preview-text {
+    white-space: pre-wrap;
+    margin: 0;
+}
+
+.login-email-warning {
+    color: #b26a00;
+}
+
+.email-server-dialog {
+    min-width: 400px;
+    max-width: 600px;
 }

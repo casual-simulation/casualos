@@ -40,6 +40,25 @@ import FieldErrors from '../../../shared/vue-components/FieldErrors/FieldErrors'
 import type { BiosOption, FormError } from '@casual-simulation/aux-common';
 import { isEqual } from 'es-toolkit/compat';
 import type { RecordsClientInputs } from '@casual-simulation/aux-records/RecordsClient';
+import type {
+    LoginEmailPlaceholder,
+    LoginEmailTemplate,
+} from '@casual-simulation/aux-records/LoginEmailTemplate';
+import type { StudioEmailServerInfo } from '@casual-simulation/aux-records/StudioEmailServerConfig';
+// LoginEmailTemplate only depends on zod, so it is safe to bundle for the preview.
+/* eslint-disable casualos/no-non-type-imports */
+import {
+    LOGIN_EMAIL_PLACEHOLDERS,
+    LOGIN_EMAIL_PLACEHOLDER_DESCRIPTIONS,
+    renderLoginEmail,
+} from '@casual-simulation/aux-records/LoginEmailTemplate';
+/* eslint-enable casualos/no-non-type-imports */
+
+const DEFAULT_LOGIN_EMAIL_TEMPLATE: LoginEmailTemplate = {
+    subject: 'Your {{studioName}} login code',
+    text: 'Your login code for {{studioName}} is: {{code}}\n\nThis code expires in {{expiresInMinutes}} minutes. If you did not request this code, you can ignore this email.',
+    html: '<p>Your login code for {{studioName}} is:</p>\n<p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">{{code}}</p>\n<p>This code expires in {{expiresInMinutes}} minutes. If you did not request this code, you can ignore this email.</p>',
+};
 
 // TODO: Support uploading logos
 // import vueBotPond from 'vue-filepond';
@@ -153,6 +172,32 @@ export default class AuthStudio extends Vue {
     showUpdateComIdConfig: boolean = false;
     showUpdateStudioInfo: boolean = false;
     showRequestComId: boolean = false;
+
+    /**
+     * The custom login email that is currently saved for the studio.
+     */
+    loginEmail: LoginEmailTemplate = null;
+    showUpdateLoginEmail: boolean = false;
+    isSavingLoginEmail: boolean = false;
+    loginEmailSubject: string = '';
+    loginEmailText: string = '';
+    loginEmailHtml: string = '';
+    loginEmailPreviewMode: 'html' | 'text' = 'html';
+
+    /**
+     * The email server that is currently saved for the studio (without the password).
+     */
+    emailServer: StudioEmailServerInfo = null;
+    showUpdateEmailServer: boolean = false;
+    isSavingEmailServer: boolean = false;
+    emailServerHost: string = '';
+    emailServerPort: string = '587';
+    emailServerSecure: boolean = false;
+    emailServerUsername: string = '';
+    emailServerPassword: string = '';
+    emailServerFromAddress: string = '';
+    emailServerFromName: string = '';
+    comIdRequestPending: boolean = false;
     showUpdateLoomConfig: boolean = false;
     showUpdateHumeConfig: boolean = false;
     showUpdateStoreConfig: boolean = false;
@@ -166,6 +211,10 @@ export default class AuthStudio extends Vue {
     deletingDomain: string = null;
     domainError: string = null;
     verificationRecords: DomainNameVerificationDNSRecord[] = null;
+    editingAppConfigDomain: ListedCustomDomain = null;
+    appConfigText: string = '';
+    appConfigError: string = null;
+    savingAppConfig: boolean = false;
 
     errors: FormError[] = [];
 
@@ -302,6 +351,79 @@ export default class AuthStudio extends Vue {
         return this.comIdFeatures?.allowed;
     }
 
+    get allowCustomEmails() {
+        return (
+            this.comIdFeatures?.allowed &&
+            this.comIdFeatures?.allowCustomEmails === true
+        );
+    }
+
+    get requireCustomEmailServer() {
+        return this.comIdFeatures?.requireCustomEmailServer ?? true;
+    }
+
+    /**
+     * Whether custom emails are not sent because the studio needs its own email server first.
+     */
+    get missingRequiredEmailServer() {
+        return this.requireCustomEmailServer && !this.emailServer;
+    }
+
+    emailServerFieldClass(field: string) {
+        return this.errors.some((e) => e.for === `emailServerConfig.${field}`)
+            ? 'md-invalid'
+            : '';
+    }
+
+    get loginEmailPlaceholders(): {
+        name: LoginEmailPlaceholder;
+        token: string;
+        description: string;
+    }[] {
+        return LOGIN_EMAIL_PLACEHOLDERS.map((name) => ({
+            name,
+            token: `{{${name}}}`,
+            description: LOGIN_EMAIL_PLACEHOLDER_DESCRIPTIONS[name],
+        }));
+    }
+
+    get loginEmailPreview() {
+        return renderLoginEmail(
+            {
+                subject: this.loginEmailSubject ?? '',
+                text: this.loginEmailText ?? '',
+                html: this.loginEmailHtml || null,
+            },
+            {
+                code: '123456',
+                address: 'user@example.com',
+                comId: this.comId ?? '',
+                studioName: this.originalDisplayName ?? '',
+                expiresInMinutes: '5',
+            }
+        );
+    }
+
+    get loginEmailSubjectFieldClass() {
+        return this.errors.some(
+            (e) => e.for === 'comIdConfig.loginEmail.subject'
+        )
+            ? 'md-invalid'
+            : '';
+    }
+
+    get loginEmailTextFieldClass() {
+        return this.errors.some((e) => e.for === 'comIdConfig.loginEmail.text')
+            ? 'md-invalid'
+            : '';
+    }
+
+    get loginEmailHtmlFieldClass() {
+        return this.errors.some((e) => e.for === 'comIdConfig.loginEmail.html')
+            ? 'md-invalid'
+            : '';
+    }
+
     get allowLoom() {
         return this.loomFeatures?.allowed;
     }
@@ -316,6 +438,10 @@ export default class AuthStudio extends Vue {
 
     get customDomainsCount() {
         return this.customDomains.length;
+    }
+
+    get appConfigFieldClass() {
+        return this.appConfigError ? 'md-invalid' : '';
     }
 
     get newDomainFieldClass() {
@@ -363,6 +489,7 @@ export default class AuthStudio extends Vue {
 
     closeCustomDomains() {
         this.showCustomDomains = false;
+        this.cancelEditDomainAppConfig();
         this.newDomainName = '';
         this.domainError = null;
         this.verificationRecords = null;
@@ -421,6 +548,13 @@ export default class AuthStudio extends Vue {
         }
     }
 
+    formatDomainLastChecked(domain: ListedCustomDomain): string {
+        if (!domain.lastCheckedAtMs) {
+            return 'Never';
+        }
+        return new Date(domain.lastCheckedAtMs).toLocaleString();
+    }
+
     async verifyDomain(domain: ListedCustomDomain) {
         try {
             this.verifyingDomain = domain.id;
@@ -451,6 +585,88 @@ export default class AuthStudio extends Vue {
         }
     }
 
+    editDomainAppConfig(domain: ListedCustomDomain) {
+        this.editingAppConfigDomain = domain;
+        this.appConfigError = null;
+        this.appConfigText = domain.appConfig
+            ? JSON.stringify(domain.appConfig, null, 2)
+            : '';
+    }
+
+    cancelEditDomainAppConfig() {
+        this.editingAppConfigDomain = null;
+        this.appConfigText = '';
+        this.appConfigError = null;
+    }
+
+    async saveDomainAppConfig() {
+        const text = this.appConfigText.trim();
+        let appConfig: Record<string, unknown> = null;
+        if (text) {
+            try {
+                appConfig = JSON.parse(text);
+            } catch (err) {
+                this.appConfigError = 'The app config must be valid JSON.';
+                return;
+            }
+            if (
+                !appConfig ||
+                typeof appConfig !== 'object' ||
+                Array.isArray(appConfig)
+            ) {
+                this.appConfigError = 'The app config must be a JSON object.';
+                return;
+            }
+        }
+        await this._updateDomainAppConfig(appConfig);
+    }
+
+    async clearDomainAppConfig() {
+        if (
+            !confirm(
+                `Are you sure you want to clear the app config for ${this.editingAppConfigDomain.domainName}?`
+            )
+        ) {
+            return;
+        }
+        await this._updateDomainAppConfig(null);
+    }
+
+    private async _updateDomainAppConfig(
+        appConfig: Record<string, unknown> | null
+    ) {
+        const domain = this.editingAppConfigDomain;
+        if (!domain) {
+            return;
+        }
+        try {
+            this.savingAppConfig = true;
+            this.appConfigError = null;
+
+            const result = await authManager.client.updateCustomDomainAppConfig(
+                {
+                    customDomainId: domain.id,
+                    appConfig,
+                }
+            );
+
+            if (result.success === false) {
+                this.appConfigError =
+                    result.errorMessage || 'Failed to save the app config';
+                return;
+            }
+
+            this.cancelEditDomainAppConfig();
+            await this.loadCustomDomains();
+        } catch (error) {
+            console.error('Error saving domain app config:', error);
+            this.appConfigError =
+                'An error occurred while saving the app config';
+        } finally {
+            this.savingAppConfig = false;
+        }
+    }
+
     async deleteDomain(domain: ListedCustomDomain) {
         if (!confirm(`Are you sure you want to delete ${domain.domainName}?`)) {
             return;
@@ -468,6 +684,10 @@ export default class AuthStudio extends Vue {
                 this.domainError =
                     result.errorMessage || 'Failed to delete domain';
                 return;
+            }
+
+            if (this.editingAppConfigDomain?.id === domain.id) {
+                this.cancelEditDomainAppConfig();
             }
 
             // Clear verification instructions if this was the domain being added
@@ -746,6 +966,8 @@ export default class AuthStudio extends Vue {
                     this.allowedStudioCreators =
                         result.studio.comIdConfig?.allowedStudioCreators ??
                         'anyone';
+                this.loginEmail = result.studio.comIdConfig?.loginEmail ?? null;
+                this.emailServer = result.studio.emailServerConfig ?? null;
                 this.originalAb1BootstrapUrl = this.ab1BootstrapUrl =
                     result.studio.playerConfig?.ab1BootstrapURL ?? null;
                 this.originalArcGisApiKey = this.arcGisApiKey =
@@ -826,6 +1048,7 @@ export default class AuthStudio extends Vue {
             const request: RecordsClientInputs['addStudioMember'] = {
                 studioId: this.studioId,
                 role: this.addMemberRole as StudioAssignmentRole,
+                comId: authManager.getComId() ?? undefined,
             };
             const isEmail = this.addMemberEmail.includes('@');
             if (this.usePrivoLogin && !isEmail) {
@@ -895,7 +1118,13 @@ export default class AuthStudio extends Vue {
             this.errors = getFormErrors(result);
             if (result.success === true) {
                 this.showRequestComId = false;
-                this.comId = this.requestedComId = comId;
+                if (result.status === 'approved') {
+                    this.comId = this.requestedComId = result.comId ?? comId;
+                    this.comIdRequestPending = false;
+                } else {
+                    this.comIdRequestPending = true;
+                    this.requestedComId = this.comId;
+                }
             }
         } finally {
             this.isSavingStudio = false;
@@ -908,6 +1137,130 @@ export default class AuthStudio extends Vue {
 
     updateComIdConfig() {
         this.showUpdateComIdConfig = true;
+    }
+
+    updateLoginEmail() {
+        const template = this.loginEmail ?? DEFAULT_LOGIN_EMAIL_TEMPLATE;
+        this.loginEmailSubject = template.subject;
+        this.loginEmailText = template.text;
+        this.loginEmailHtml = template.html ?? '';
+        this.loginEmailPreviewMode = template.html ? 'html' : 'text';
+        this.errors = [];
+        this.showUpdateLoginEmail = true;
+    }
+
+    cancelUpdateLoginEmail() {
+        this.showUpdateLoginEmail = false;
+        this.errors = [];
+    }
+
+    async saveLoginEmail() {
+        await this._setLoginEmail({
+            subject: this.loginEmailSubject,
+            text: this.loginEmailText,
+            html: this.loginEmailHtml || null,
+        });
+    }
+
+    async resetLoginEmail() {
+        await this._setLoginEmail(null);
+    }
+
+    updateEmailServer() {
+        const server = this.emailServer;
+        this.emailServerHost = server?.host ?? '';
+        this.emailServerPort = String(server?.port ?? 587);
+        this.emailServerSecure = server?.secure ?? false;
+        this.emailServerUsername = server?.username ?? '';
+        this.emailServerPassword = '';
+        this.emailServerFromAddress = server?.fromAddress ?? '';
+        this.emailServerFromName = server?.fromName ?? '';
+        this.errors = [];
+        this.showUpdateEmailServer = true;
+    }
+
+    openEmailServerFromLoginEmail() {
+        this.showUpdateLoginEmail = false;
+        this.updateEmailServer();
+    }
+
+    cancelUpdateEmailServer() {
+        this.showUpdateEmailServer = false;
+        this.emailServerPassword = '';
+        this.errors = [];
+    }
+
+    onEmailServerPortChanged() {
+        // Port 465 uses TLS from the start, the other ports upgrade the connection with STARTTLS.
+        this.emailServerSecure = this.emailServerPort === '465';
+    }
+
+    async saveEmailServer() {
+        await this._setEmailServer({
+            host: this.emailServerHost.trim(),
+            port: Number(this.emailServerPort),
+            secure: this.emailServerSecure,
+            username: this.emailServerUsername,
+            password: this.emailServerPassword || undefined,
+            fromAddress: this.emailServerFromAddress.trim(),
+            fromName: this.emailServerFromName.trim() || null,
+        });
+    }
+
+    async removeEmailServer() {
+        await this._setEmailServer(null);
+    }
+
+    private async _setEmailServer(
+        emailServerConfig: RecordsClientInputs['updateStudio']['emailServerConfig']
+    ) {
+        try {
+            this.isSavingEmailServer = true;
+            this.errors = [];
+            const result = await authManager.client.updateStudio({
+                id: this.studioId,
+                emailServerConfig,
+            });
+
+            this.errors = getFormErrors(result);
+            if (result.success) {
+                this.emailServer = emailServerConfig
+                    ? {
+                          host: emailServerConfig.host,
+                          port: emailServerConfig.port,
+                          secure: emailServerConfig.secure,
+                          username: emailServerConfig.username,
+                          fromAddress: emailServerConfig.fromAddress,
+                          fromName: emailServerConfig.fromName ?? null,
+                      }
+                    : null;
+                this.emailServerPassword = '';
+                this.showUpdateEmailServer = false;
+            }
+        } finally {
+            this.isSavingEmailServer = false;
+        }
+    }
+
+    private async _setLoginEmail(loginEmail: LoginEmailTemplate | null) {
+        try {
+            this.isSavingLoginEmail = true;
+            this.errors = [];
+            const result = await authManager.client.updateStudio({
+                id: this.studioId,
+                comIdConfig: {
+                    loginEmail,
+                },
+            });
+
+            this.errors = getFormErrors(result);
+            if (result.success) {
+                this.loginEmail = loginEmail;
+                this.showUpdateLoginEmail = false;
+            }
+        } finally {
+            this.isSavingLoginEmail = false;
+        }
     }
 
     updateStudioInfo() {

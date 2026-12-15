@@ -215,3 +215,155 @@ function decodeSigV1(signature: string): Uint8Array {
     const signatureBase64 = signature.slice('vK1.'.length);
     return toByteArray(signatureBase64);
 }
+
+/**
+ * The prefix that version 1 public keys start with.
+ */
+const PUBLIC_KEY_V1_PREFIX = 'vPK1.';
+
+/**
+ * Gets the public key of the given version 1 keypair.
+ *
+ * The returned string can be shared freely. It can be used to verify signatures with {@link verifyWithPublicKeyV1},
+ * but it cannot be used to create signatures.
+ *
+ * The output string is formatted as following with periods between the components:
+ * 1. The version number (vPK1) - The PK is for public key.
+ * 2. The base64 of the ed25519 public key.
+ *
+ * Returns null if the keypair is not a valid version 1 keypair.
+ *
+ * @param keypair The keypair that was created with {@link keypairV1}.
+ */
+export function getPublicKeyV1(keypair: string): string | null {
+    if (typeof keypair !== 'string' || !keypair.startsWith('vK1.')) {
+        return null;
+    }
+    try {
+        const [publicKey] = decodeKeyV1(keypair);
+        if (!publicKey || publicKey.length !== signImpl.publicKeyLength) {
+            return null;
+        }
+        return `${PUBLIC_KEY_V1_PREFIX}${fromByteArray(publicKey)}`;
+    } catch (err) {
+        return null;
+    }
+}
+
+/**
+ * Decodes the given version 1 public key into its raw ed25519 bytes.
+ * Returns null if the public key is not valid.
+ * @param publicKey The public key that was returned by {@link getPublicKeyV1}.
+ */
+export function decodePublicKeyV1(publicKey: string): Uint8Array | null {
+    if (
+        typeof publicKey !== 'string' ||
+        !publicKey.startsWith(PUBLIC_KEY_V1_PREFIX)
+    ) {
+        return null;
+    }
+    try {
+        const bytes = toByteArray(publicKey.slice(PUBLIC_KEY_V1_PREFIX.length));
+        if (bytes.length !== signImpl.publicKeyLength) {
+            return null;
+        }
+        return bytes;
+    } catch (err) {
+        return null;
+    }
+}
+
+/**
+ * Determines whether the given string is a valid version 1 public key.
+ * @param publicKey The public key.
+ */
+export function isPublicKeyV1(publicKey: unknown): publicKey is string {
+    return decodePublicKeyV1(publicKey as string) !== null;
+}
+
+/**
+ * Validates that the given version 1 signature was created by the private key that belongs to the given version 1 public key.
+ *
+ * Unlike {@link verifyV1}, this only needs the public key, so it can be used by parties that should not hold the (encrypted) private key.
+ *
+ * Returns false if the public key or signature are malformed, or if the signature is not valid for the given data.
+ *
+ * @param publicKey The public key that was returned by {@link getPublicKeyV1}.
+ * @param signature The signature that was created by {@link signV1}.
+ * @param data The data that was signed.
+ */
+export function verifyWithPublicKeyV1(
+    publicKey: string,
+    signature: string,
+    data: Uint8Array
+): boolean {
+    const publicKeyBytes = decodePublicKeyV1(publicKey);
+    if (!publicKeyBytes) {
+        return false;
+    }
+    if (typeof signature !== 'string' || !signature.startsWith('vS1.')) {
+        return false;
+    }
+    let signatureBytes: Uint8Array;
+    try {
+        signatureBytes = decodeSigV1(signature);
+    } catch (err) {
+        return false;
+    }
+    if (signatureBytes.length !== signImpl.signatureLength) {
+        return false;
+    }
+    return signImpl.detached.verify(data, signatureBytes, publicKeyBytes);
+}
+
+/**
+ * Decrypts the private key of the given version 1 keypair and returns the raw ed25519 secret key (64 bytes).
+ *
+ * This is useful for services that sign many messages, because decrypting the private key (via scrypt) is slow by design.
+ * The returned key can be used with {@link signWithPrivateKeyV1}.
+ * Keep the returned bytes in memory only.
+ *
+ * Throws an error if the keypair is malformed or the password is wrong.
+ *
+ * @param keypair The keypair that was created with {@link keypairV1}.
+ * @param password The password that the private key was encrypted with.
+ */
+export function decryptPrivateKeyV1(
+    keypair: string,
+    password: string
+): Uint8Array {
+    if (!keypair || !keypair.startsWith('vK1.')) {
+        throw new Error('Invalid keypair. Must start with "vK1."');
+    }
+    if (!password) {
+        throw new Error('Invalid password. Must not be null or undefined.');
+    }
+    const [publicKey, privateKey] = decodeKeyV1(keypair);
+    if (!publicKey || !privateKey) {
+        throw new Error('Invalid keypair. Unable to be decoded.');
+    }
+    const decrypted = decrypt(password, privateKey);
+    if (!decrypted || decrypted.length !== signImpl.secretKeyLength) {
+        throw new Error('Invalid keypair. Unable to decrypt the private key.');
+    }
+    return decrypted;
+}
+
+/**
+ * Creates a version 1 signature using a raw ed25519 secret key that was returned by {@link decryptPrivateKeyV1}.
+ *
+ * The output is the same as {@link signV1}.
+ *
+ * @param secretKey The 64 byte ed25519 secret key.
+ * @param data The data to sign.
+ */
+export function signWithPrivateKeyV1(
+    secretKey: Uint8Array,
+    data: Uint8Array
+): string {
+    if (!secretKey || secretKey.length !== signImpl.secretKeyLength) {
+        throw new Error('Invalid secret key. Must be 64 bytes.');
+    }
+    const signature = signImpl.detached(data, secretKey);
+    return `vS1.${fromByteArray(signature)}`;
+}

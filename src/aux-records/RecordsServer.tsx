@@ -51,6 +51,7 @@ import type {
 import type { ZodError } from 'zod';
 import { z } from 'zod';
 import { HUME_CONFIG, LOOM_CONFIG } from './RecordsStore';
+import type { CustomDomainWithStudio } from './RecordsStore';
 import type { RateLimitController } from './RateLimitController';
 import { tryParseJson } from '@casual-simulation/aux-common';
 import {
@@ -65,6 +66,9 @@ import {
 } from '@casual-simulation/aux-common';
 import type { PolicyController } from './PolicyController';
 import type { SharedPermissionsController } from './SharedPermissionsController';
+import type { ServiceAccountController } from './ServiceAccountController';
+import { getServiceRequestSignature } from './ServiceAccountUtils';
+import { getServerConfigJsonSchema } from './ServerConfig';
 import type { AIController } from './AIController';
 import type { AIChatMessage } from './AIChatInterface';
 import { AI_CHAT_MESSAGE_SCHEMA } from './AIChatInterface';
@@ -105,6 +109,7 @@ import type {
 import { getStatusCode } from '@casual-simulation/aux-common';
 import type { ModerationController } from './ModerationController';
 import { COM_ID_CONFIG_SCHEMA, COM_ID_PLAYER_CONFIG } from './ComIdConfig';
+import { STUDIO_EMAIL_SERVER_CONFIG_INPUT } from './StudioEmailServerConfig';
 import type { LoomController } from './LoomController';
 import type { LinkPreviewController } from './LinkPreviewController';
 import type { Tracer } from '@opentelemetry/api';
@@ -340,9 +345,10 @@ export interface Route<
      * If 'account', then only the configured account origins are allowed.
      * If 'api', then only the configured API origins are allowed.
      * If 'self', then either the API or account origins are allowed.
+     * If 'login', then the configured account origins and verified custom domains are allowed.
      * If omitted, then it is up to the handler to determine if the origin is allowed.
      */
-    allowedOrigins?: Set<string> | true | 'account' | 'api' | 'self';
+    allowedOrigins?: Set<string> | true | 'account' | 'api' | 'self' | 'login';
 }
 
 const RECORDS_SERVER_METER = 'RecordsServer';
@@ -519,6 +525,12 @@ export interface RecordsServerOptions {
      * If null, then shared permissions are not supported.
      */
     sharedPermissionsController?: SharedPermissionsController | null;
+
+    /**
+     * The controller that should be used for handling service accounts.
+     * If null, then service accounts are not supported.
+     */
+    serviceAccountController?: ServiceAccountController | null;
 }
 
 /**
@@ -548,6 +560,7 @@ export class RecordsServer {
     private _viewTemplateRenderer: ViewTemplateRenderer | null;
     private _linkPreviewController: LinkPreviewController | null;
     private _sharedPermissionsController: SharedPermissionsController | null;
+    private _serviceAccountController: ServiceAccountController | null;
 
     /**
      * The set of origins that are allowed for API requests.
@@ -637,6 +650,7 @@ export class RecordsServer {
         viewTemplateRenderer,
         linkPreviewController,
         sharedPermissionsController,
+        serviceAccountController,
     }: RecordsServerOptions) {
         this._allowedAccountOrigins = allowedAccountOrigins;
         this._allowedApiOrigins = allowedApiOrigins;
@@ -675,6 +689,7 @@ export class RecordsServer {
         this._viewTemplateRenderer = viewTemplateRenderer;
         this._linkPreviewController = linkPreviewController ?? null;
         this._sharedPermissionsController = sharedPermissionsController ?? null;
+        this._serviceAccountController = serviceAccountController ?? null;
         this._tracer = trace.getTracer(
             'RecordsServer',
             typeof GIT_TAG === 'undefined' ? undefined : GIT_TAG
@@ -1014,7 +1029,7 @@ export class RecordsServer {
                 }),
 
             getUserInfo: procedure()
-                .origins('account')
+                .origins('login')
                 .inputs(
                     z.object({
                         userId: z.string(),
@@ -1109,8 +1124,90 @@ export class RecordsServer {
                     return result;
                 }),
 
+            createServiceAccount: procedure()
+                // Service accounts are created by backend services, which do not send an Origin header.
+                // Requests are authorized by their signature instead.
+                .origins(true)
+                .http('POST', '/api/v2/serviceAccounts')
+                .inputs(
+                    z.object({
+                        name: z
+                            .string()
+                            .trim()
+                            .min(1, 'name must not be empty.')
+                            .max(64, 'name must be 64 characters or less.'),
+                        requestId: z
+                            .string()
+                            .min(1, 'requestId must not be empty.')
+                            .max(
+                                100,
+                                'requestId must be 100 characters or less.'
+                            ),
+                    })
+                )
+                .handler(async ({ name, requestId }, context) => {
+                    if (!this._serviceAccountController) {
+                        return {
+                            success: false,
+                            errorCode: 'not_supported',
+                            errorMessage: 'Service accounts are not supported.',
+                        } as const;
+                    }
+
+                    return await this._serviceAccountController.createServiceAccount(
+                        {
+                            name,
+                            requestId,
+                            signature: getServiceRequestSignature(
+                                context.httpRequest?.headers,
+                                context.httpRequest?.body,
+                                context.ipAddress
+                            ),
+                        }
+                    );
+                }),
+
+            issueServiceAccountSession: procedure()
+                // Service accounts are used by backend services, which do not send an Origin header.
+                // Requests are authorized by their signature instead.
+                .origins(true)
+                .http('POST', '/api/v2/serviceAccounts/sessions')
+                .inputs(
+                    z.object({
+                        userId: z.string().min(1, 'userId must not be empty.'),
+                        requestId: z
+                            .string()
+                            .min(1, 'requestId must not be empty.')
+                            .max(
+                                100,
+                                'requestId must be 100 characters or less.'
+                            ),
+                    })
+                )
+                .handler(async ({ userId, requestId }, context) => {
+                    if (!this._serviceAccountController) {
+                        return {
+                            success: false,
+                            errorCode: 'not_supported',
+                            errorMessage: 'Service accounts are not supported.',
+                        } as const;
+                    }
+
+                    return await this._serviceAccountController.issueServiceAccountSession(
+                        {
+                            userId,
+                            requestId,
+                            signature: getServiceRequestSignature(
+                                context.httpRequest?.headers,
+                                context.httpRequest?.body,
+                                context.ipAddress
+                            ),
+                        }
+                    );
+                }),
+
             listSessions: procedure()
-                .origins('account')
+                .origins('login')
                 .http('GET', '/api/v2/sessions')
                 .inputs(
                     z
@@ -1148,7 +1245,7 @@ export class RecordsServer {
                     return result;
                 }),
             replaceSession: procedure()
-                .origins('account')
+                .origins('login')
                 .http('POST', '/api/v2/replaceSession')
                 .handler(async (_, context) => {
                     const sessionKey = context.sessionKey;
@@ -1164,7 +1261,7 @@ export class RecordsServer {
                     return result;
                 }),
             revokeAllSessions: procedure()
-                .origins('account')
+                .origins('login')
                 .http('POST', '/api/v2/revokeAllSessions')
                 .inputs(
                     z.object({
@@ -1187,7 +1284,7 @@ export class RecordsServer {
                 }),
 
             revokeSession: procedure()
-                .origins('account')
+                .origins('login')
                 .http('POST', '/api/v2/revokeSession')
                 .inputs(
                     z.object({
@@ -1228,7 +1325,7 @@ export class RecordsServer {
                 ),
 
             completeLogin: procedure()
-                .origins('account')
+                .origins('login')
                 .http('POST', '/api/v2/completeLogin')
                 .inputs(
                     z.object({
@@ -1243,13 +1340,14 @@ export class RecordsServer {
                         requestId,
                         code,
                         ipAddress: context.ipAddress,
+                        originStudioId: await this._getOriginStudioId(context),
                     });
 
                     return result;
                 }),
 
             requestLogin: procedure()
-                .origins('account')
+                .origins('login')
                 .http('POST', '/api/v2/login')
                 .inputs(
                     z.object({
@@ -1258,6 +1356,7 @@ export class RecordsServer {
                         loginStudioId: z.string().nullable().optional(),
                         comId: z.string().nullable().optional(),
                         customDomain: z.string().nullable().optional(),
+                        strictCustomDomain: z.boolean().nullable().optional(),
                     })
                 )
                 .handler(
@@ -1268,6 +1367,7 @@ export class RecordsServer {
                             loginStudioId,
                             comId,
                             customDomain,
+                            strictCustomDomain,
                         },
                         context
                     ) => {
@@ -1278,6 +1378,10 @@ export class RecordsServer {
                             loginStudioId,
                             comId,
                             customDomain,
+                            strictCustomDomain,
+                            originStudioId: await this._getOriginStudioId(
+                                context
+                            ),
                         });
 
                         return result;
@@ -1295,6 +1399,16 @@ export class RecordsServer {
                     });
 
                     return result;
+                }),
+
+            requestPrivo2CredentialSetup: procedure()
+                .origins('account')
+                .http('POST', '/api/v2/privo2/credentials')
+                .inputs(z.object({}))
+                .handler(async (_, context) => {
+                    return this._auth.requestPrivo2CredentialSetup(
+                        context.sessionKey
+                    );
                 }),
 
             listOpenIDProviders: procedure()
@@ -2787,11 +2901,24 @@ export class RecordsServer {
                             INSTANCES_ARRAY_VALIDATION.optional().nullable(),
                         payload: PUSH_NOTIFICATION_PAYLOAD,
                         topic: z.string().optional().nullable(),
+                        targetUserIds: z
+                            .array(z.string().min(1))
+                            .min(1)
+                            .max(1000)
+                            .optional()
+                            .nullable(),
                     })
                 )
                 .handler(
                     async (
-                        { recordName, address, instances, payload, topic },
+                        {
+                            recordName,
+                            address,
+                            instances,
+                            payload,
+                            topic,
+                            targetUserIds,
+                        },
                         context
                     ) => {
                         if (!this._notificationsController) {
@@ -2821,6 +2948,7 @@ export class RecordsServer {
                                     payload,
                                     topic,
                                     instances,
+                                    targetUserIds,
                                 }
                             );
 
@@ -5866,7 +5994,12 @@ export class RecordsServer {
                             .max(32)
                             .nullable()
                             .optional(),
-                        comIdConfig: COM_ID_CONFIG_SCHEMA.optional().nullable(),
+                        comIdConfig: COM_ID_CONFIG_SCHEMA.partial()
+                            .optional()
+                            .nullable()
+                            .describe(
+                                'The comId configuration for the studio. The given properties are merged with the existing configuration.'
+                            ),
                         playerConfig: COM_ID_PLAYER_CONFIG.optional()
                             .nullable()
                             .describe(
@@ -5878,6 +6011,12 @@ export class RecordsServer {
                                 'The configuration that can be used by studios to setup loom.'
                             ),
                         humeConfig: HUME_CONFIG.optional().nullable(),
+                        emailServerConfig:
+                            STUDIO_EMAIL_SERVER_CONFIG_INPUT.optional()
+                                .nullable()
+                                .describe(
+                                    'The SMTP server that the studio uses to send its custom emails. If the password is omitted, then the existing password is kept as long as the host, port, and username do not change. Set to null to remove the email server.'
+                                ),
                         playerWebManifest: WEB_MANIFEST_SCHEMA.optional()
                             .nullable()
                             .describe(
@@ -5895,6 +6034,7 @@ export class RecordsServer {
                             playerConfig,
                             loomConfig,
                             humeConfig,
+                            emailServerConfig,
                             playerWebManifest,
                         },
                         context
@@ -5921,6 +6061,7 @@ export class RecordsServer {
                                 playerConfig,
                                 loomConfig,
                                 humeConfig,
+                                emailServerConfig,
                                 playerWebManifest,
                             },
                         });
@@ -6020,6 +6161,45 @@ export class RecordsServer {
                     return genericResult(result);
                 }),
 
+            updateCustomDomainAppConfig: procedure()
+                .origins('account')
+                .http('PUT', '/api/v2/studios/domains/appConfig')
+                .inputs(
+                    z.object({
+                        customDomainId: z.string().nonempty(),
+                        appConfig: z
+                            .record(z.string(), z.unknown())
+                            .nullable()
+                            .optional()
+                            .describe(
+                                'The schema-free JSON object that apps running on the domain can use to store their own settings. Must be at most 16 KB when serialized to JSON. It is public, so it must not contain secrets. Null or omitted to clear the app config.'
+                            ),
+                    })
+                )
+                .handler(async ({ customDomainId, appConfig }, context) => {
+                    const sessionKeyValidation = await this._validateSessionKey(
+                        context.sessionKey
+                    );
+                    if (sessionKeyValidation.success === false) {
+                        if (
+                            sessionKeyValidation.errorCode === 'no_session_key'
+                        ) {
+                            return NOT_LOGGED_IN_RESULT;
+                        }
+                        return sessionKeyValidation;
+                    }
+
+                    const result =
+                        await this._records.updateCustomDomainAppConfig({
+                            userId: sessionKeyValidation.userId,
+                            userRole: sessionKeyValidation.role,
+                            customDomainId,
+                            appConfig: appConfig ?? null,
+                        });
+
+                    return genericResult(result);
+                }),
+
             verifyCustomDomain: procedure()
                 .origins('account')
                 .http('POST', '/api/v2/studios/domains/verify')
@@ -6047,6 +6227,37 @@ export class RecordsServer {
                         customDomainId,
                     });
 
+                    return genericResult(result);
+                }),
+
+            getCustomDomain: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains')
+                .inputs(
+                    z.object({
+                        hostname: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ hostname }) => {
+                    const result = await this._records.getCustomDomainInfo(
+                        hostname
+                    );
+                    return genericResult(result);
+                }),
+
+            isTlsCertificateAllowed: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/domains/tls-allowed')
+                .inputs(
+                    z.object({
+                        domain: z.string().min(1).max(255),
+                    })
+                )
+                .handler(async ({ domain }) => {
+                    const result = await this._records.isTlsCertificateAllowed({
+                        domain,
+                        firstPartyHostnames: this._getFirstPartyHostnames(),
+                    });
                     return genericResult(result);
                 }),
 
@@ -6215,6 +6426,18 @@ export class RecordsServer {
                             z.literal('admin'),
                             z.literal('member'),
                         ]),
+                        comId: z
+                            .string({
+                                error: (issue) =>
+                                    issue.code !== 'invalid_type'
+                                        ? undefined
+                                        : issue.input === undefined
+                                        ? 'comId is required.'
+                                        : 'comId must be a string.',
+                            })
+                            .nonempty('comId must not be empty')
+                            .optional()
+                            .nullable(),
                     })
                 )
                 .handler(
@@ -6226,6 +6449,7 @@ export class RecordsServer {
                             addedPhoneNumber,
                             addedDisplayName,
                             role,
+                            comId,
                         },
                         context
                     ) => {
@@ -6249,6 +6473,7 @@ export class RecordsServer {
                             addedEmail,
                             addedPhoneNumber,
                             addedDisplayName,
+                            comId,
                         });
                         return result;
                     }
@@ -6349,6 +6574,30 @@ export class RecordsServer {
                     const result = await this._records.getWebConfig(null);
                     return genericResult(result);
                 }),
+
+            getServerConfigSchema: procedure()
+                .origins(true)
+                .http('GET', '/api/v2/config/schema')
+                .inputs(z.object({}))
+                .handler(
+                    async () => {
+                        return {
+                            success: true,
+                            schema: getServerConfigJsonSchema(),
+                        } as const;
+                    },
+                    async (result) => {
+                        if (result.success === true) {
+                            return {
+                                body: JSON.stringify(result.schema),
+                                headers: {
+                                    'content-type': 'application/schema+json',
+                                },
+                            };
+                        }
+                        return {};
+                    }
+                ),
 
             getPlayerWebManifest: procedure()
                 .origins(true)
@@ -8007,7 +8256,8 @@ export class RecordsServer {
                 }
 
                 let origins =
-                    proc.allowedOrigins === 'account'
+                    proc.allowedOrigins === 'account' ||
+                    proc.allowedOrigins === 'login'
                         ? this._allowedAccountOrigins
                         : proc.allowedOrigins === 'api'
                         ? this._allowedApiOrigins
@@ -8017,6 +8267,7 @@ export class RecordsServer {
 
                 const allowCustomDomains =
                     proc.allowedOrigins === 'api' ||
+                    proc.allowedOrigins === 'login' ||
                     proc.allowedOrigins === true;
                 const validOrigin = await this.verifyOrigins(
                     request,
@@ -8078,6 +8329,37 @@ export class RecordsServer {
                 }
 
                 return returnProcedureOutput(result);
+            },
+        });
+
+        this.addRoute({
+            method: 'POST',
+            path: '/api/v2/privo2/webhook',
+            name: 'privo2Webhook',
+            allowedOrigins: true,
+            handler: async (request) => {
+                let body: unknown;
+                try {
+                    const raw =
+                        typeof request.body === 'string'
+                            ? request.body
+                            : ArrayBuffer.isView(request.body)
+                            ? new TextDecoder().decode(request.body)
+                            : '';
+                    body = JSON.parse(raw);
+                } catch {
+                    return returnResult({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage: 'Invalid JSON.',
+                    });
+                }
+                return returnResult(
+                    await this._auth.handlePrivo2Webhook(
+                        request.headers['x-privo2-key'],
+                        body
+                    )
+                );
             },
         });
 
@@ -8347,34 +8629,14 @@ export class RecordsServer {
         }
 
         if (allowCustomDomains) {
-            if (!request.headers.host && !request.headers.origin) {
-                // If the request doesn't have a host or origin header, then we can't verify the origin. Reject the request.
-                return failure(INVALID_ORIGIN_RESULT);
-            }
+            // Fallback to checking custom domains
+            // Custom domains are allowed if the true origin matches a verified custom domain in our system.
+            const customDomain = await this._findRequestCustomDomain(request);
 
-            let originHostname: string;
-
-            try {
-                // Fallback to checking custom domains
-                // Custom domains are allowed if the true origin matches a verified custom domain in our system.
-                const origin = new URL(
-                    request.headers.origin ?? `http://${request.headers.host}`
-                );
-                originHostname = origin.hostname;
-            } catch (err) {
-                // Malformed origin or host header. Reject the request.
-                return failure(INVALID_ORIGIN_RESULT);
-            }
-
-            const customDomain =
-                await this._records.getVerifiedCustomDomainByName(
-                    originHostname
-                );
-
-            if (isSuccess(customDomain) && customDomain.value) {
+            if (customDomain) {
                 console.log(
                     '[RecordsServer] Verified custom domain origin:',
-                    originHostname
+                    customDomain.domainName
                 );
 
                 // allow the request
@@ -8385,6 +8647,78 @@ export class RecordsServer {
         }
 
         return failure(INVALID_ORIGIN_RESULT);
+    }
+
+    /**
+     * Finds the verified custom domain that the given request was sent from.
+     * Uses the origin header, or the host header if the request has no origin.
+     * Returns null if the request was not sent from a verified custom domain.
+     * @param request The request.
+     */
+    private async _findRequestCustomDomain(
+        request: GenericHttpRequest
+    ): Promise<CustomDomainWithStudio | null> {
+        if (!request.headers.host && !request.headers.origin) {
+            // If the request doesn't have a host or origin header, then we can't verify the origin.
+            return null;
+        }
+
+        let originHostname: string;
+        try {
+            const origin = new URL(
+                request.headers.origin ?? `http://${request.headers.host}`
+            );
+            originHostname = origin.hostname;
+        } catch (err) {
+            // Malformed origin or host header.
+            return null;
+        }
+
+        const customDomain = await this._records.getVerifiedCustomDomainByName(
+            originHostname
+        );
+
+        if (isSuccess(customDomain) && customDomain.value) {
+            return customDomain.value;
+        }
+        return null;
+    }
+
+    /**
+     * Gets the host names of the origins that this server is configured to accept requests from.
+     */
+    private _getFirstPartyHostnames(): string[] {
+        const hostnames = new Set<string>();
+        for (let origins of [
+            this._allowedAccountOrigins,
+            this._allowedApiOrigins,
+        ]) {
+            for (let origin of origins ?? []) {
+                try {
+                    hostnames.add(new URL(origin).hostname);
+                } catch (err) {
+                    // Ignore origins that are not valid URLs.
+                }
+            }
+        }
+        return [...hostnames];
+    }
+
+    /**
+     * Gets the ID of the studio whose verified custom domain the given request was sent from.
+     * Returns null if the request was sent from one of the configured account origins, or not from a verified custom domain.
+     * @param context The context of the request.
+     */
+    private async _getOriginStudioId(
+        context: RPCContext
+    ): Promise<string | null> {
+        const request = context.httpRequest;
+        if (!request || validateOrigin(request, this._allowedAccountOrigins)) {
+            return null;
+        }
+
+        const customDomain = await this._findRequestCustomDomain(request);
+        return customDomain?.studioId ?? null;
     }
 
     @traceHttpResponse()
@@ -8411,7 +8745,8 @@ export class RecordsServer {
                 skipRateLimitCheck = true;
             } else if (
                 request.method == 'POST' &&
-                request.path === '/api/stripeWebhook'
+                (request.path === '/api/stripeWebhook' ||
+                    request.path === '/api/v2/privo2/webhook')
             ) {
                 skipRateLimitCheck = true;
             }
@@ -8518,7 +8853,8 @@ export class RecordsServer {
                 }
 
                 let origins =
-                    route.allowedOrigins === 'account'
+                    route.allowedOrigins === 'account' ||
+                    route.allowedOrigins === 'login'
                         ? this._allowedAccountOrigins
                         : route.allowedOrigins === 'api'
                         ? this._allowedApiOrigins
@@ -8529,7 +8865,8 @@ export class RecordsServer {
                 try {
                     const allowCustomDomains =
                         route.allowedOrigins === 'api' ||
-                        route.allowedOrigins === 'self';
+                        route.allowedOrigins === 'self' ||
+                        route.allowedOrigins === 'login';
                     const validOrigin = await this.verifyOrigins(
                         request,
                         origins,
@@ -8935,12 +9272,24 @@ export class RecordsServer {
                 data as RequestMissingPermissionResponseMessage
             );
         } else if (data.type === 'http_request') {
+            // HTTP requests sent over a websocket get the same origin checks as normal HTTP requests,
+            // including the rules for verified custom domains.
+            // The origin always comes from the websocket connection (which the browser sets),
+            // never from the headers that the client sent in the message.
+            // The client's host header is also dropped, since it would otherwise be used to find the custom domain
+            // (and therefore the studio) that the request came from when the connection has no origin.
             let headers: GenericHttpHeaders = {};
 
             for (let key in data.request.headers) {
-                headers[key.toLowerCase()] = data.request.headers[key];
+                const name = key.toLowerCase();
+                if (name === 'host' || name === 'origin') {
+                    continue;
+                }
+                headers[name] = data.request.headers[key];
             }
-            headers.origin = request.origin;
+            if (request.origin) {
+                headers.origin = request.origin;
+            }
 
             const httpRequest: GenericHttpRequest = {
                 path: data.request.path,

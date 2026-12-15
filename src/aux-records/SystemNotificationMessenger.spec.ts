@@ -99,6 +99,20 @@ describe('formatNotificationAsString()', () => {
         expect(result).toMatchSnapshot();
     });
 
+    it('should consistently format custom domain notifications', () => {
+        const result = formatNotificationAsString({
+            resource: 'custom_domain',
+            action: 'verified',
+            resourceId: 'test_domain_id',
+            recordName: null,
+            domainName: 'app.example.com',
+            studioId: 'test_studioId',
+            comId: 'test_comId',
+            timeMs: 123,
+        });
+        expect(result).toMatchSnapshot();
+    });
+
     it('should consistently format unknown notifications', () => {
         const result = formatNotificationAsString({
             resource: 'random_request',

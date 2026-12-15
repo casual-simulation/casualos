@@ -30,6 +30,7 @@ import type {
     WebsocketMessenger,
     TemporaryInstRecordsStore,
     MultiCache,
+    ServiceAccountNonceStore,
     ModerationStore,
     RelyingParty,
     ServerConfig,
@@ -52,11 +53,14 @@ import type {
 } from '@casual-simulation/aux-records';
 import {
     DNSDomainNameValidator,
+    CustomDomainsProcessor,
     PurchasableItemRecordsController,
     getServerConfigSchema,
 } from '@casual-simulation/aux-records';
 import {
     AuthController,
+    ServiceAccountController,
+    MemoryServiceAccountNonceStore,
     DataRecordsController,
     EventRecordsController,
     FileRecordsController,
@@ -96,6 +100,7 @@ import {
 } from '@casual-simulation/aux-records-aws';
 import type { AuthMessenger } from '@casual-simulation/aux-records/AuthMessenger';
 import { ConsoleAuthMessenger } from '@casual-simulation/aux-records/ConsoleAuthMessenger';
+import { NodemailerCustomEmailSender } from '../email/NodemailerCustomEmailSender';
 import { LivekitController } from '@casual-simulation/aux-records/LivekitController';
 import type { SubscriptionConfiguration } from '@casual-simulation/aux-records/SubscriptionConfiguration';
 import type { DocumentClient } from 'aws-sdk/clients/dynamodb';
@@ -155,6 +160,8 @@ import { Subscription } from 'rxjs';
 import { WSWebsocketMessenger } from '../ws/WSWebsocketMessenger';
 import { PrismaInstRecordsStore } from '../prisma/PrismaInstRecordsStore';
 import { RedisMultiCache } from '../redis/RedisMultiCache';
+import { RedisServiceAccountNonceStore } from '../redis/RedisServiceAccountNonceStore';
+import { Privo2Client } from '@casual-simulation/aux-records/Privo2Client';
 import { PrivoClient } from '@casual-simulation/aux-records/PrivoClient';
 import { PrismaPrivoStore } from '../prisma/PrismaPrivoStore';
 import type { PrivoConfiguration } from '@casual-simulation/aux-records/PrivoConfiguration';
@@ -336,6 +343,7 @@ export class ServerBuilder implements SubscriptionLike {
     private _multiCache: MultiCache;
 
     private _privoClient: PrivoClient;
+    private _privo2Client: Privo2Client;
     private _privoStore: PrivoStore;
     private _genericOpenIDClient: GenericOpenIDClient =
         new GenericOpenIDClient();
@@ -345,6 +353,10 @@ export class ServerBuilder implements SubscriptionLike {
     private _authStore: AuthStore;
     private _authMessenger: AuthMessenger;
     private _authController: AuthController;
+    private _serviceAccountsConfig: ServerConfig['serviceAccounts'] | null =
+        null;
+    private _serviceAccountNonceStore: ServiceAccountNonceStore | null = null;
+    private _serviceAccountController: ServiceAccountController | null = null;
     private _relyingParties: RelyingParty[];
 
     private _recordsStore: RecordsStore;
@@ -483,6 +495,7 @@ export class ServerBuilder implements SubscriptionLike {
 
     private _financialQueue: IQueue<any> | null = null;
     private _financialWorker: BullWorker | null = null;
+    private _customDomainsProcessor: CustomDomainsProcessor | null = null;
     private _financialProcessor: FinancialProcessor | null = null;
 
     private _databasesStore: DatabaseRecordsStore | null = null;
@@ -1221,6 +1234,35 @@ export class ServerBuilder implements SubscriptionLike {
         return this;
     }
 
+    /**
+     * Enables service accounts.
+     * Trusted backend services can then create service accounts and get short-lived sessions for them by signing requests with their ed25519 keys.
+     * @param options The options to use.
+     */
+    useServiceAccounts(
+        options: Pick<ServerConfig, 'serviceAccounts' | 'redis'> = this._options
+    ): this {
+        console.log('[ServerBuilder] Using service accounts.');
+        if (!options.serviceAccounts) {
+            throw new Error('Service account options must be provided.');
+        }
+        this._serviceAccountsConfig = options.serviceAccounts;
+
+        if (options.redis && options.redis.cacheNamespace) {
+            this._serviceAccountNonceStore = new RedisServiceAccountNonceStore(
+                this._ensureRedisCaches(options),
+                `${options.redis.cacheNamespace}/serviceAccountRequests`
+            );
+        } else {
+            console.warn(
+                '[ServerBuilder] Redis is not configured. Service account request IDs will be remembered in memory, which only prevents replayed requests when a single server process is used.'
+            );
+            this._serviceAccountNonceStore =
+                new MemoryServiceAccountNonceStore();
+        }
+        return this;
+    }
+
     useWebAuthn(options: Pick<ServerConfig, 'webauthn'> = this._options): this {
         console.log('[ServerBuilder] Using WebAuthn.');
         if (!options.webauthn) {
@@ -1580,6 +1622,7 @@ export class ServerBuilder implements SubscriptionLike {
         if (!this._privoStore) {
             throw new Error('A privo store must be configured!');
         }
+        this._privo2Client = new Privo2Client(this._configStore);
         this._privoClient = new PrivoClient(
             this._privoStore,
             this._configStore
@@ -2267,6 +2310,58 @@ export class ServerBuilder implements SubscriptionLike {
             });
         }
 
+        if (options.jobs.customDomains) {
+            const customDomainsJobs = options.jobs.customDomains;
+            console.log('[ServerBuilder] Using Custom Domain background jobs.');
+
+            if (!redisServerOptions) {
+                throw new Error(
+                    'Redis options must be provided when using BullMQ.'
+                );
+            }
+            redis ??= this._createIORedisClient(redisServerOptions);
+
+            this._initActions.push({
+                priority: 0,
+                action: async () => {
+                    if (!this._recordsController) {
+                        throw new Error(
+                            'The records controller is not available when it should be.'
+                        );
+                    }
+
+                    this._customDomainsProcessor = new CustomDomainsProcessor(
+                        this._recordsController
+                    );
+                    const { queue } = this._setupJob(
+                        'custom domains',
+                        customDomainsJobs,
+                        redis,
+                        (job) => this._customDomainsProcessor.process(job.data)
+                    );
+
+                    if (queue instanceof BullQueue) {
+                        const reverifyJobId = 'aux-custom-domains-reverify';
+                        if (customDomainsJobs.reverify) {
+                            console.log(
+                                '[ServerBuilder] Setting up Custom Domain Reverification job schedule.'
+                            );
+                            await queue.queue.upsertJobScheduler(
+                                reverifyJobId,
+                                customDomainsJobs.reverify.repeatOptions,
+                                customDomainsJobs.reverify.jobTemplate
+                            );
+                        } else {
+                            console.log(
+                                '[ServerBuilder] No Custom Domain Reverification job schedule configured.'
+                            );
+                            await queue.queue.removeJobScheduler(reverifyJobId);
+                        }
+                    }
+                },
+            });
+        }
+
         return this;
     }
 
@@ -2350,8 +2445,19 @@ export class ServerBuilder implements SubscriptionLike {
             this._recordsStore,
             this._privoClient,
             this._relyingParties ?? [],
-            this._genericOpenIDClient
+            this._genericOpenIDClient,
+            this._privo2Client,
+            new NodemailerCustomEmailSender()
         );
+        if (this._serviceAccountsConfig) {
+            this._serviceAccountController = new ServiceAccountController({
+                config: this._serviceAccountsConfig,
+                auth: this._authController,
+                nonceStore:
+                    this._serviceAccountNonceStore ??
+                    new MemoryServiceAccountNonceStore(),
+            });
+        }
         this._recordsController = new RecordsController({
             store: this._recordsStore,
             auth: this._authStore,
@@ -2359,6 +2465,7 @@ export class ServerBuilder implements SubscriptionLike {
             metrics: this._metricsStore,
             messenger: this._notificationMessenger,
             privo: this._privoClient ?? null,
+            privo2: this._privo2Client ?? null,
             domainNameValidator: new DNSDomainNameValidator(),
         });
         this._policyController = new PolicyController(
@@ -2426,6 +2533,7 @@ export class ServerBuilder implements SubscriptionLike {
                 config: this._configStore,
                 policies: this._policyController,
                 privo: this._privoClient,
+                privo2: this._privo2Client,
                 store: this._contractsStore,
             });
         }
@@ -2596,6 +2704,7 @@ export class ServerBuilder implements SubscriptionLike {
             viewTemplateRenderer: this._viewTemplateRenderer,
             linkPreviewController: this._linkPreviewController,
             sharedPermissionsController: this._sharedPermissionsController,
+            serviceAccountController: this._serviceAccountController,
         });
 
         const buildReturn: BuildReturn = {

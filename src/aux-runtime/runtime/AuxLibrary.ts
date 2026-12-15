@@ -11991,6 +11991,7 @@ export function createDefaultLibrary(context: AuxGlobalContext) {
 
     /**
      * Sends a notification to all subscribers of the given notification in the given record.
+     * Use the targetUserIds option to only send the notification to specific users who are subscribed.
      *
      * Returns a promise that resolves with the result of the operation.
      *
@@ -12003,6 +12004,14 @@ export function createDefaultLibrary(context: AuxGlobalContext) {
      * await os.sendNotification('myRecord', 'myNotificationAddress', {
      *     title: 'Hello',
      *     body: 'This is your first notification!',
+     * });
+     *
+     * @example Send a notification to specific subscribers.
+     * await os.sendNotification('myRecord', 'myNotificationAddress', {
+     *     title: 'Hello',
+     *     body: 'This notification is just for you!',
+     * }, {
+     *     targetUserIds: ['userId1', 'userId2']
      * });
      *
      * @dochash actions/os/records

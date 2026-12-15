@@ -17,6 +17,11 @@ CREATE TABLE "public"."SharedPermission" (
     CONSTRAINT "SharedPermission_pkey" PRIMARY KEY ("id")
 );
 
+-- New tables are created locked. Unlock it and the referenced tables so that indexes and foreign keys can be added.
+ALTER TABLE "public"."SharedPermission" SET (schema_locked = false);
+ALTER TABLE "public"."Record" SET (schema_locked = false);
+ALTER TABLE "public"."User" SET (schema_locked = false);
+
 -- CreateIndex
 CREATE INDEX "SharedPermission_requestingUserId_idx" ON "public"."SharedPermission"("requestingUserId");
 
@@ -40,3 +45,8 @@ ALTER TABLE "public"."SharedPermission" ADD CONSTRAINT "SharedPermission_recipie
 
 -- AddForeignKey
 ALTER TABLE "public"."SharedPermission" ADD CONSTRAINT "SharedPermission_recipientUserId_fkey1" FOREIGN KEY ("recipientUserId") REFERENCES "public"."User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Lock the tables again now that the schema change is complete.
+ALTER TABLE "public"."SharedPermission" SET (schema_locked = true);
+ALTER TABLE "public"."Record" SET (schema_locked = true);
+ALTER TABLE "public"."User" SET (schema_locked = true);

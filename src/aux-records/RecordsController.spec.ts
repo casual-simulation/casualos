@@ -2548,6 +2548,507 @@ describe('RecordsController', () => {
             });
         });
 
+        describe('loginEmail', () => {
+            const loginEmail = {
+                subject: 'Sign in to {{studioName}}',
+                text: 'Your code is {{code}}',
+                html: '<p>Your code is {{code}}</p>',
+            };
+
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withComId({
+                                    allowed: true,
+                                    allowCustomEmails: true,
+                                })
+                        )
+                );
+            });
+
+            it('should be able to set the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail,
+                });
+            });
+
+            it('should default allowedStudioCreators to only-members when the studio has no comId config', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should keep the login email when updating other comId settings', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            allowedStudioCreators: 'only-members',
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'only-members',
+                    loginEmail,
+                });
+            });
+
+            it('should be able to clear the login email', async () => {
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail: null,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
+            });
+
+            it.each([
+                ['comId features are not allowed', null],
+                ['allowCustomEmails is omitted', { allowed: true }],
+                [
+                    'allowCustomEmails is false',
+                    { allowed: true, allowCustomEmails: false },
+                ],
+            ])(
+                'should return not_authorized when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) => {
+                                const s = sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures();
+                                return comIdFeatures
+                                    ? s.withComId(comIdFeatures)
+                                    : s;
+                            })
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            comIdConfig: {
+                                loginEmail,
+                            },
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    });
+
+                    const studio = await store.getStudioById('studioId');
+                    expect(studio.comIdConfig).toBeUndefined();
+                }
+            );
+
+            it('should allow clearing the login email when custom emails are not allowed', async () => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub.withTier('tier1').withAllDefaultFeatures()
+                        )
+                );
+                await store.updateStudio({
+                    id: 'studioId',
+                    displayName: 'studio',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                    comIdConfig: {
+                        allowedStudioCreators: 'anyone',
+                        loginEmail,
+                    },
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail: null,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comIdConfig).toEqual({
+                    allowedStudioCreators: 'anyone',
+                    loginEmail: null,
+                });
+            });
+
+            it('should return not_authorized if the user is not an admin of the studio', async () => {
+                await store.saveNewUser({
+                    id: 'otherUserId',
+                    email: 'other@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'otherUserId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'otherUserId',
+                    studio: {
+                        id: 'studioId',
+                        comIdConfig: {
+                            loginEmail,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to update this studio.',
+                });
+            });
+        });
+
+        describe('emailServerConfig', () => {
+            const server = {
+                host: 'smtp.example.com',
+                port: 587,
+                secure: false,
+                username: 'user',
+                password: 'password',
+                fromAddress: 'login@example.com',
+                fromName: 'My Studio',
+            };
+
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config.addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('tier1')
+                                .withAllDefaultFeatures()
+                                .withComId({
+                                    allowed: true,
+                                    allowCustomEmails: true,
+                                })
+                        )
+                );
+            });
+
+            it('should save the email server', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: server,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual(server);
+            });
+
+            it('should require a password when the studio has no email server', async () => {
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: {
+                            ...server,
+                            password: undefined,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'unacceptable_request',
+                    errorMessage: 'The password is required.',
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
+            it('should keep the existing password when it is omitted and the host, port, and username are the same', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: {
+                            ...server,
+                            password: null,
+                            fromAddress: 'other@example.com',
+                            fromName: null,
+                            secure: true,
+                        },
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual({
+                    ...server,
+                    fromAddress: 'other@example.com',
+                    fromName: null,
+                    secure: true,
+                });
+            });
+
+            it.each([
+                ['host', { host: 'attacker.example.com' }],
+                ['port', { port: 465 }],
+                ['username', { username: 'other' }],
+            ])(
+                'should require the password again when the %s changes',
+                async (desc, change) => {
+                    await store.updateStudioEmailServerConfig(
+                        'studioId',
+                        server
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            emailServerConfig: {
+                                ...server,
+                                ...change,
+                                password: undefined,
+                            },
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'unacceptable_request',
+                        errorMessage:
+                            'The password must be entered again when the host, port, or username of the email server changes.',
+                    });
+                    expect(
+                        await store.getStudioEmailServerConfig('studioId')
+                    ).toEqual(server);
+                }
+            );
+
+            it('should be able to remove the email server', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: null,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+
+            it('should not change the email server when it is omitted', async () => {
+                await store.updateStudioEmailServerConfig('studioId', server);
+
+                const result = await manager.updateStudio({
+                    userId: 'userId',
+                    studio: {
+                        id: 'studioId',
+                        displayName: 'new name',
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toEqual(server);
+            });
+
+            it.each([
+                ['comId features are not allowed', null],
+                ['allowCustomEmails is omitted', { allowed: true }],
+            ])(
+                'should return not_authorized when %s',
+                async (desc, comIdFeatures) => {
+                    store.subscriptionConfiguration = buildSubscriptionConfig(
+                        (config) =>
+                            config.addSubscription('sub1', (sub) => {
+                                const s = sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures();
+                                return comIdFeatures
+                                    ? s.withComId(comIdFeatures)
+                                    : s;
+                            })
+                    );
+
+                    const result = await manager.updateStudio({
+                        userId: 'userId',
+                        studio: {
+                            id: 'studioId',
+                            emailServerConfig: server,
+                        },
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'not_authorized',
+                        errorMessage:
+                            'Custom emails are not allowed for this studio. Make sure you have an active subscription that allows custom comId emails.',
+                    });
+                    expect(
+                        await store.getStudioEmailServerConfig('studioId')
+                    ).toBeNull();
+                }
+            );
+
+            it('should return not_authorized if the user is not an admin of the studio', async () => {
+                await store.saveNewUser({
+                    id: 'otherUserId',
+                    email: 'other@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'otherUserId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.updateStudio({
+                    userId: 'otherUserId',
+                    studio: {
+                        id: 'studioId',
+                        emailServerConfig: server,
+                    },
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to update this studio.',
+                });
+                expect(
+                    await store.getStudioEmailServerConfig('studioId')
+                ).toBeNull();
+            });
+        });
+
         it('should be able to update the loom config', async () => {
             await store.updateStudio({
                 id: 'studioId',
@@ -2732,6 +3233,62 @@ describe('RecordsController', () => {
                 },
                 'userId'
             );
+        });
+
+        describe('emailServerConfig', () => {
+            beforeEach(async () => {
+                await store.updateStudioEmailServerConfig('studioId', {
+                    host: 'smtp.example.com',
+                    port: 465,
+                    secure: true,
+                    username: 'user',
+                    password: 'secret-password',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+            });
+
+            it('should return the email server without the password to admins', async () => {
+                const result = await manager.getStudio('studioId', 'userId');
+
+                expect(result.success).toBe(true);
+                if (result.success === false) {
+                    return;
+                }
+                expect(result.studio.emailServerConfig).toEqual({
+                    host: 'smtp.example.com',
+                    port: 465,
+                    secure: true,
+                    username: 'user',
+                    fromAddress: 'login@example.com',
+                    fromName: 'My Studio',
+                });
+                expect(JSON.stringify(result)).not.toContain('secret-password');
+            });
+
+            it('should not return the email server to members', async () => {
+                await store.saveNewUser({
+                    id: 'memberId',
+                    email: 'member@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+                await store.addStudioAssignment({
+                    studioId: 'studioId',
+                    userId: 'memberId',
+                    isPrimaryContact: false,
+                    role: 'member',
+                });
+
+                const result = await manager.getStudio('studioId', 'memberId');
+
+                expect(result.success).toBe(true);
+                if (result.success === false) {
+                    return;
+                }
+                expect(result.studio.emailServerConfig).toBeUndefined();
+            });
         });
 
         it('should return the studio', async () => {
@@ -3283,6 +3840,7 @@ describe('RecordsController', () => {
 
             expect(result).toEqual({
                 success: true,
+                status: 'pending',
             });
 
             expect(store.recordsNotifications).toEqual([
@@ -3362,6 +3920,217 @@ describe('RecordsController', () => {
                 success: false,
                 errorCode: 'comId_already_taken',
                 errorMessage: 'The given comID is already taken.',
+            });
+        });
+
+        it('should not change the studio comId when auto approval is disabled', async () => {
+            uuidMock.mockReturnValueOnce('requestId');
+            const result = await manager.requestComId({
+                studioId: 'studioId',
+                userId: 'userId',
+                requestedComId: 'Not Valid!',
+                ipAddress: '127.0.0.1',
+            });
+
+            expect(result).toEqual({
+                success: true,
+                status: 'pending',
+            });
+
+            const studio = await store.getStudioById('studioId');
+            expect(studio.comId).toBe('comId1');
+        });
+
+        describe('auto approve', () => {
+            beforeEach(() => {
+                store.subscriptionConfiguration = buildSubscriptionConfig(
+                    (config) =>
+                        config
+                            .withComIdsConfig({
+                                reservedComIds: ['admin', 'WWW'],
+                            })
+                            .addSubscription('sub1', (sub) =>
+                                sub
+                                    .withTier('tier1')
+                                    .withAllDefaultFeatures()
+                                    .withComId({
+                                        allowed: true,
+                                        maxStudios: 100,
+                                        autoApprove: true,
+                                    })
+                            )
+                            .addSubscription('sub2', (sub) =>
+                                sub
+                                    .withTier('tier2')
+                                    .withAllDefaultFeatures()
+                                    .withComId({
+                                        allowed: false,
+                                        autoApprove: true,
+                                    })
+                            )
+                );
+            });
+
+            it('should assign the comId to the studio immediately', async () => {
+                uuidMock.mockReturnValueOnce('requestId');
+                const result = await manager.requestComId({
+                    studioId: 'studioId',
+                    userId: 'userId',
+                    requestedComId: 'my-com-id',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    status: 'approved',
+                    comId: 'my-com-id',
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comId).toBe('my-com-id');
+
+                expect(store.recordsNotifications).toEqual([
+                    {
+                        resource: 'studio_com_id_request',
+                        action: 'created',
+                        resourceId: 'studioId',
+                        recordName: null,
+                        timeMs: expect.any(Number),
+                        autoApproved: true,
+                        request: {
+                            id: 'requestId',
+                            studioId: 'studioId',
+                            userId: 'userId',
+                            requestingIpAddress: '127.0.0.1',
+                            requestedComId: 'my-com-id',
+                            createdAtMs: expect.any(Number),
+                            updatedAtMs: expect.any(Number),
+                        },
+                    },
+                ]);
+            });
+
+            const invalidCases = [
+                ['too short', 'ab'],
+                ['too long', 'a'.repeat(64)],
+                ['uppercase letters', 'MyComId'],
+                ['spaces', 'my com id'],
+                ['special characters', 'my_com.id'],
+                ['a leading hyphen', '-mycomid'],
+                ['a trailing hyphen', 'mycomid-'],
+            ];
+
+            it.each(invalidCases)(
+                'should return comId_invalid if the comId has %s',
+                async (desc, comId) => {
+                    const result = await manager.requestComId({
+                        studioId: 'studioId',
+                        userId: 'userId',
+                        requestedComId: comId,
+                        ipAddress: '127.0.0.1',
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'comId_invalid',
+                        errorMessage: expect.any(String),
+                    });
+
+                    const studio = await store.getStudioById('studioId');
+                    expect(studio.comId).toBe('comId1');
+                    expect(store.recordsNotifications).toEqual([]);
+                }
+            );
+
+            it.each([['admin'], ['www']])(
+                'should return comId_reserved if the comId is reserved (%s)',
+                async (comId) => {
+                    const result = await manager.requestComId({
+                        studioId: 'studioId',
+                        userId: 'userId',
+                        requestedComId: comId,
+                        ipAddress: '127.0.0.1',
+                    });
+
+                    expect(result).toEqual({
+                        success: false,
+                        errorCode: 'comId_reserved',
+                        errorMessage: 'The given comID is reserved.',
+                    });
+
+                    const studio = await store.getStudioById('studioId');
+                    expect(studio.comId).toBe('comId1');
+                    expect(store.recordsNotifications).toEqual([]);
+                }
+            );
+
+            it('should return comId_already_taken if the comId is already taken', async () => {
+                await store.addStudio({
+                    id: 'studioId2',
+                    comId: 'taken',
+                    displayName: 'studio2',
+                    subscriptionId: 'sub1',
+                    subscriptionStatus: 'active',
+                });
+
+                const result = await manager.requestComId({
+                    studioId: 'studioId',
+                    userId: 'userId',
+                    requestedComId: 'taken',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'comId_already_taken',
+                    errorMessage: 'The given comID is already taken.',
+                });
+            });
+
+            it('should fall back to a manual request if the subscription does not grant comId features', async () => {
+                await store.updateStudio({
+                    ...(await store.getStudioById('studioId')),
+                    subscriptionId: 'sub2',
+                });
+
+                uuidMock.mockReturnValueOnce('requestId');
+                const result = await manager.requestComId({
+                    studioId: 'studioId',
+                    userId: 'userId',
+                    requestedComId: 'my-com-id',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    status: 'pending',
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comId).toBe('comId1');
+            });
+
+            it('should fall back to a manual request if the subscription is not active', async () => {
+                await store.updateStudio({
+                    ...(await store.getStudioById('studioId')),
+                    subscriptionStatus: 'canceled',
+                });
+
+                uuidMock.mockReturnValueOnce('requestId');
+                const result = await manager.requestComId({
+                    studioId: 'studioId',
+                    userId: 'userId',
+                    requestedComId: 'my-com-id',
+                    ipAddress: '127.0.0.1',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                    status: 'pending',
+                });
+
+                const studio = await store.getStudioById('studioId');
+                expect(studio.comId).toBe('comId1');
             });
         });
     });
@@ -3650,6 +4419,49 @@ describe('RecordsController', () => {
                 currentLoginRequestId: null,
                 role: 'superUser',
             });
+        });
+
+        it('should mark service accounts', async () => {
+            await store.saveNewUser({
+                id: 'serviceUserId',
+                name: 'My Importer',
+                email: null,
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+                isServiceAccount: true,
+                serviceAccountServiceId: 'service1',
+            });
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: 'serviceUserId',
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            for (let viewer of ['userId', 'userId2']) {
+                const result = await manager.listStudioMembers(
+                    studioId,
+                    viewer
+                );
+
+                expect(result.success).toBe(true);
+                const members = (result as any).members as any[];
+                const serviceMember = members.find(
+                    (m) => m.userId === 'serviceUserId'
+                );
+                expect(serviceMember.user).toMatchObject({
+                    id: 'serviceUserId',
+                    name: 'My Importer',
+                    isServiceAccount: true,
+                });
+
+                for (let m of members) {
+                    if (m.userId !== 'serviceUserId') {
+                        expect(m.user).not.toHaveProperty('isServiceAccount');
+                    }
+                }
+            }
         });
 
         it('should list the users in the studio that the admin has access to', async () => {
@@ -4190,6 +5002,166 @@ describe('RecordsController', () => {
                     },
                 },
             ]);
+        });
+
+        describe('comId', () => {
+            beforeEach(async () => {
+                await store.addStudio({
+                    id: 'comIdStudio',
+                    displayName: 'comId studio',
+                    comId: 'myComId',
+                });
+
+                // Same email as userId2, but belongs to the comId
+                await store.saveNewUser({
+                    id: 'comIdUser2',
+                    name: 'comId user 2',
+                    email: 'test2@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    loginStudioId: 'comIdStudio',
+                });
+
+                await store.saveNewUser({
+                    id: 'comIdUser4',
+                    name: 'comId user 4',
+                    email: 'test4@example.com',
+                    phoneNumber: '777',
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                    loginStudioId: 'comIdStudio',
+                });
+            });
+
+            it('should only find users by email that belong to the given comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test2@example.com',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'comIdUser2' }
+                );
+                expect(assignments.map((a) => a.userId)).toEqual([
+                    'comIdUser2',
+                ]);
+
+                const otherAssignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'userId2' }
+                );
+                expect(otherAssignments).toEqual([]);
+            });
+
+            it('should only find users by phone number that belong to the given comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedPhoneNumber: '777',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: true,
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'comIdUser4' }
+                );
+                expect(assignments.map((a) => a.userId)).toEqual([
+                    'comIdUser4',
+                ]);
+            });
+
+            it('should return user_not_found if the email does not exist in the comId', async () => {
+                await store.saveNewUser({
+                    id: 'userId5',
+                    name: 'test user 5',
+                    email: 'test5@example.com',
+                    phoneNumber: null,
+                    allSessionRevokeTimeMs: null,
+                    currentLoginRequestId: null,
+                });
+
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test5@example.com',
+                    role: 'member',
+                    comId: 'myComId',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                });
+
+                const assignments = await store.listStudioAssignments(
+                    studioId,
+                    { userId: 'userId5' }
+                );
+                expect(assignments).toEqual([]);
+            });
+
+            it('should not find comId users by email when no comId is given', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test4@example.com',
+                    role: 'member',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'user_not_found',
+                    errorMessage: 'The user was not able to be found.',
+                });
+            });
+
+            it('should return comId_not_found if the comId does not exist', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId',
+                    addedEmail: 'test2@example.com',
+                    role: 'member',
+                    comId: 'missing',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'comId_not_found',
+                    errorMessage: 'The given comId was not found.',
+                });
+            });
+
+            it('should check authorization before looking up the comId', async () => {
+                const result = await manager.addStudioMember({
+                    studioId: studioId,
+                    userId: 'userId2',
+                    addedEmail: 'test4@example.com',
+                    role: 'member',
+                    comId: 'missing',
+                });
+
+                expect(result).toEqual({
+                    success: false,
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                });
+            });
         });
 
         describe('privo', () => {
@@ -5381,6 +6353,32 @@ describe('RecordsController', () => {
                 })
             );
         });
+
+        it('should normalize the hostname before looking up the custom domain', async () => {
+            await store.addStudio({
+                id: 'studioId',
+                comId: 'customComId',
+                displayName: 'Studio',
+            });
+
+            await store.saveCustomDomain({
+                id: 'customDomainId',
+                domainName: 'custom.example.com',
+                studioId: 'studioId',
+                verificationKey: 'key',
+                verified: true,
+            });
+
+            const result = await manager.getWebConfig('Custom.Example.com.');
+
+            expect(result).toEqual(
+                success(
+                    expect.objectContaining({
+                        comId: 'customComId',
+                    })
+                )
+            );
+        });
     });
 
     describe('getAb1Bootstrap()', () => {
@@ -5560,6 +6558,8 @@ describe('RecordsController', () => {
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -5576,6 +6576,8 @@ describe('RecordsController', () => {
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -5599,6 +6601,164 @@ describe('RecordsController', () => {
                 'example.com',
                 domains[0].verificationKey,
                 'example.com'
+            );
+        });
+
+        it('should send a custom_domain created notification', async () => {
+            domainNameValidator.getVerificationDNSRecord.mockResolvedValue(
+                success([])
+            );
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'example.com',
+            });
+
+            expect(result).toEqual(success([]));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'created',
+                    recordName: null,
+                    resourceId: 'test-domain-id',
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a notification if the domain could not be added', async () => {
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'https://example.com/path',
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
+        it('should return domain_already_verified if another studio has already verified the domain', async () => {
+            await store.addStudio({
+                id: 'other-studio',
+                displayName: 'Other Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'other-comid',
+            });
+            await store.saveCustomDomain({
+                id: 'other-domain-id',
+                domainName: 'bible.church.org',
+                studioId: 'other-studio',
+                verificationKey: 'other-key',
+                verified: true,
+            });
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'Bible.Church.org',
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'domain_already_verified',
+                    errorMessage:
+                        'The domain has already been verified by another studio.',
+                })
+            );
+            expect(await store.listCustomDomainsByStudioId(studioId)).toEqual(
+                []
+            );
+        });
+
+        it('should allow adding a domain that another studio has added but not verified', async () => {
+            domainNameValidator.getVerificationDNSRecord.mockResolvedValue(
+                success([])
+            );
+            await store.addStudio({
+                id: 'other-studio',
+                displayName: 'Other Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'other-comid',
+            });
+            await store.saveCustomDomain({
+                id: 'other-domain-id',
+                domainName: 'bible.church.org',
+                studioId: 'other-studio',
+                verificationKey: 'other-key',
+                verified: null,
+            });
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'bible.church.org',
+            });
+
+            expect(result).toEqual(success([]));
+            expect(
+                await store.listCustomDomainsByStudioId(studioId)
+            ).toHaveLength(1);
+        });
+
+        it('should normalize the domain name', async () => {
+            domainNameValidator.getVerificationDNSRecord.mockResolvedValue(
+                success([])
+            );
+
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain: 'Bible.Church.org.',
+            });
+
+            expect(result).toEqual(success([]));
+
+            const domains = await store.listCustomDomainsByStudioId(studioId);
+            expect(domains).toEqual([
+                expect.objectContaining({
+                    domainName: 'bible.church.org',
+                }),
+            ]);
+            expect(
+                domainNameValidator.getVerificationDNSRecord
+            ).toHaveBeenCalledWith(
+                'bible.church.org',
+                domains[0].verificationKey,
+                'example.com'
+            );
+        });
+
+        it.each([
+            ['https://example.com'],
+            ['example.com/path'],
+            ['example.com:8080'],
+            ['*.example.com'],
+            ['127.0.0.1'],
+            ['invalid..domain'],
+        ])('should reject %s', async (domain) => {
+            const result = await manager.addCustomDomain({
+                userId,
+                studioId,
+                domain,
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The given domain is not a valid host name. It should look like "app.example.com", without a scheme, port, path or wildcard.',
+                })
+            );
+            expect(await store.listCustomDomainsByStudioId(studioId)).toEqual(
+                []
             );
         });
 
@@ -5766,6 +6926,8 @@ describe('RecordsController', () => {
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -5799,6 +6961,8 @@ describe('RecordsController', () => {
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -5814,6 +6978,8 @@ describe('RecordsController', () => {
                 success([
                     {
                         recordType: 'TXT',
+                        name: '_casualos-verification.example.com',
+                        purpose: 'verification',
                         value: 'verification-value',
                         ttlSeconds: 300,
                     },
@@ -5852,7 +7018,7 @@ describe('RecordsController', () => {
             const result = await manager.addCustomDomain({
                 userId,
                 studioId,
-                domain: 'invalid..domain',
+                domain: 'example.com',
             });
 
             expect(result).toEqual(
@@ -5982,6 +7148,63 @@ describe('RecordsController', () => {
             expect(domains).toHaveLength(0);
         });
 
+        it('should send a custom_domain deleted notification', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success(undefined));
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'deleted',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should still delete the domain if the notification fails', async () => {
+            const errorSpy = jest
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            const sendSpy = jest
+                .spyOn(store, 'sendRecordNotification')
+                .mockRejectedValue(new Error('failed'));
+
+            try {
+                const result = await manager.deleteCustomDomain({
+                    userId,
+                    customDomainId: domainId,
+                });
+
+                expect(result).toEqual(success(undefined));
+                expect(sendSpy).toHaveBeenCalled();
+                expect(errorSpy).toHaveBeenCalled();
+                expect(
+                    await store.listCustomDomainsByStudioId(studioId)
+                ).toHaveLength(0);
+            } finally {
+                sendSpy.mockRestore();
+                errorSpy.mockRestore();
+            }
+        });
+
+        it('should not send a notification if the user is not authorized', async () => {
+            const result = await manager.deleteCustomDomain({
+                userId: 'other-user',
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should work with users who have admin role in the studio', async () => {
             const adminUserId = 'admin-user';
             await store.saveUser({
@@ -6076,6 +7299,241 @@ describe('RecordsController', () => {
                 'example.com',
                 'example3.com',
             ]);
+        });
+    });
+
+    describe('updateCustomDomainAppConfig()', () => {
+        let userId: string;
+        let studioId: string;
+        let domainId: string;
+
+        beforeEach(async () => {
+            userId = 'test-user';
+            studioId = 'test-studio';
+            domainId = 'test-domain-id';
+
+            await store.saveUser({
+                id: userId,
+                email: 'test@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+            });
+
+            await store.addStudio({
+                id: studioId,
+                displayName: 'Test Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'test-comid',
+            });
+
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: userId,
+                isPrimaryContact: true,
+                role: 'admin',
+            });
+
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+        });
+
+        it('should return not_supported if domainNameValidator is not configured', async () => {
+            manager = new RecordsController({
+                store,
+                auth: store,
+                metrics: store,
+                config: store,
+                messenger: store,
+                privo: null,
+                domainNameValidator: null,
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_supported',
+                    errorMessage:
+                        'Custom domains are not supported on this server.',
+                })
+            );
+        });
+
+        it('should return not_found if the custom domain does not exist', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: 'missing',
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_found',
+                    errorMessage: 'The given custom domain was not found.',
+                })
+            );
+        });
+
+        it('should save the app config', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: {
+                    customization: 'recordName.id',
+                    nested: { value: 123 },
+                },
+            });
+
+            expect(result).toEqual(success(undefined));
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({
+                customization: 'recordName.id',
+                nested: { value: 123 },
+            });
+        });
+
+        it('should replace the existing app config', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                old: true,
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { new: true },
+            });
+
+            expect(result).toEqual(success(undefined));
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({ new: true });
+        });
+
+        it.each([[null], [undefined]])(
+            'should clear the app config when given %s',
+            async (appConfig) => {
+                await store.updateCustomDomainAppConfig(domainId, {
+                    abc: 'def',
+                });
+
+                const result = await manager.updateCustomDomainAppConfig({
+                    userId,
+                    customDomainId: domainId,
+                    appConfig,
+                });
+
+                expect(result).toEqual(success(undefined));
+
+                const domain = await store.getCustomDomainById(domainId);
+                expect(domain?.appConfig).toBeNull();
+            }
+        );
+
+        it('should return not_authorized if the user is not an admin of the studio', async () => {
+            await store.saveUser({
+                id: 'other-user',
+                email: 'other@example.com',
+                phoneNumber: null,
+                allSessionRevokeTimeMs: null,
+                currentLoginRequestId: null,
+            });
+
+            await store.addStudioAssignment({
+                studioId: studioId,
+                userId: 'other-user',
+                isPrimaryContact: false,
+                role: 'member',
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId: 'other-user',
+                customDomainId: domainId,
+                appConfig: { abc: 'def' },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
+        });
+
+        it('should return not_authorized if a non-admin tries to clear the app config', async () => {
+            await store.updateCustomDomainAppConfig(domainId, {
+                abc: 'def',
+            });
+
+            const result = await manager.updateCustomDomainAppConfig({
+                userId: 'other-user',
+                customDomainId: domainId,
+                appConfig: null,
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_authorized',
+                    errorMessage:
+                        'You are not authorized to perform this operation.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig).toEqual({ abc: 'def' });
+        });
+
+        it.each([[[1, 2, 3]], ['string'], [123]])(
+            'should reject app configs that are not objects (%s)',
+            async (appConfig: any) => {
+                const result = await manager.updateCustomDomainAppConfig({
+                    userId,
+                    customDomainId: domainId,
+                    appConfig,
+                });
+
+                expect(result).toEqual(
+                    failure({
+                        errorCode: 'unacceptable_request',
+                        errorMessage: 'The app config must be a JSON object.',
+                    })
+                );
+            }
+        );
+
+        it('should reject app configs that are larger than 16 KB', async () => {
+            const result = await manager.updateCustomDomainAppConfig({
+                userId,
+                customDomainId: domainId,
+                appConfig: { value: 'a'.repeat(16 * 1024) },
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'unacceptable_request',
+                    errorMessage:
+                        'The app config must be at most 16384 bytes when serialized to JSON.',
+                })
+            );
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.appConfig ?? null).toBeNull();
         });
     });
 
@@ -6217,11 +7675,17 @@ describe('RecordsController', () => {
                             id: 'domain-1',
                             domainName: 'example1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
                             domainName: 'example2.com',
                             verified: null,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6267,6 +7731,9 @@ describe('RecordsController', () => {
                             id: 'domain-1',
                             domainName: 'example1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6310,6 +7777,9 @@ describe('RecordsController', () => {
                             id: 'domain-1',
                             domainName: 'example.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6361,21 +7831,33 @@ describe('RecordsController', () => {
                             id: 'domain-1',
                             domainName: 'verified1.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-2',
                             domainName: 'unverified1.com',
                             verified: null,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-3',
                             domainName: 'verified2.com',
                             verified: true,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                         {
                             id: 'domain-4',
                             domainName: 'unverified2.com',
                             verified: null,
+                            lastCheckedAtMs: null,
+                            consecutiveFailedChecks: 0,
+                            appConfig: null,
                         },
                     ],
                 })
@@ -6563,6 +8045,65 @@ describe('RecordsController', () => {
             expect(domain?.verified).toBe(true);
         });
 
+        it('should send a custom_domain verified notification', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'verified',
+                    recordName: null,
+                    resourceId: domainId,
+                    domainName: 'example.com',
+                    studioId,
+                    comId: 'test-comid',
+                    timeMs: expect.any(Number),
+                },
+            ]);
+        });
+
+        it('should not send a verified notification if the domain was already verified', async () => {
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: true,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
+        it('should not send a notification if verification fails', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(
+                failure({
+                    errorCode: 'invalid_request',
+                    errorMessage: 'DNS verification record not found.',
+                })
+            );
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result.success).toBe(false);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
         it('should use the stored expectedHostName', async () => {
             await store.saveCustomDomain({
                 id: domainId,
@@ -6619,6 +8160,76 @@ describe('RecordsController', () => {
             expect(domain2?.verified).toBe(true);
         });
 
+        it('should record when the domain was checked and reset the failure count', async () => {
+            const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(123);
+            await store.saveCustomDomain({
+                id: domainId,
+                domainName: 'example.com',
+                studioId,
+                verificationKey: 'verification-key',
+                verified: null,
+                consecutiveFailedChecks: 2,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(success());
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain).toMatchObject({
+                verified: true,
+                lastCheckedAtMs: 123,
+                consecutiveFailedChecks: 0,
+            });
+            nowSpy.mockRestore();
+        });
+
+        it('should return domain_already_verified if another studio has already verified the domain name', async () => {
+            await store.addStudio({
+                id: 'other-studio',
+                displayName: 'Other Studio',
+                ownerStudioComId: null,
+                subscriptionPeriodStartMs: null,
+                subscriptionPeriodEndMs: null,
+                comId: 'other-comid',
+            });
+            await store.saveCustomDomain({
+                id: 'other-domain-id',
+                domainName: 'example.com',
+                studioId: 'other-studio',
+                verificationKey: 'other-key',
+                verified: true,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.verifyCustomDomain({
+                userId,
+                customDomainId: domainId,
+            });
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'domain_already_verified',
+                    errorMessage:
+                        'The domain has already been verified by another studio.',
+                })
+            );
+            expect(
+                domainNameValidator.validateDomainName
+            ).not.toHaveBeenCalled();
+
+            const domain = await store.getCustomDomainById(domainId);
+            expect(domain?.verified).toBe(null);
+            const otherDomain = await store.getVerifiedCustomDomainByName(
+                'example.com'
+            );
+            expect(otherDomain?.id).toBe('other-domain-id');
+        });
+
         it('should not verify domains from other studios if the user does not have access', async () => {
             const otherStudioId = 'other-studio';
             const otherDomainId = 'other-domain-id';
@@ -6657,6 +8268,626 @@ describe('RecordsController', () => {
             // Verify domain was not marked as verified
             const domain = await store.getCustomDomainById(otherDomainId);
             expect(domain?.verified).toBe(null);
+        });
+    });
+
+    describe('reverifyCustomDomains()', () => {
+        const studioId = 'studioId';
+        let spies: jest.SpyInstance[] = [];
+
+        beforeEach(async () => {
+            spies = [
+                jest.spyOn(console, 'log').mockImplementation(() => {}),
+                jest.spyOn(console, 'warn').mockImplementation(() => {}),
+                jest.spyOn(console, 'error').mockImplementation(() => {}),
+                jest.spyOn(Date, 'now').mockReturnValue(1000),
+            ];
+
+            await store.addStudio({
+                id: studioId,
+                displayName: 'Test Studio',
+            });
+
+            await store.setConfiguration(METADATA_KEY, {
+                frontendOrigin: 'https://casualos.example.com',
+                apiOrigin: 'https://api.example.com',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'one.example.com',
+                studioId,
+                verificationKey: 'key-1',
+                expectedHostName: 'host.example.com',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'two.example.com',
+                studioId,
+                verificationKey: 'key-2',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-3',
+                domainName: 'unverified.example.com',
+                studioId,
+                verificationKey: 'key-3',
+                verified: null,
+            });
+        });
+
+        afterEach(() => {
+            for (let spy of spies) {
+                spy.mockRestore();
+            }
+        });
+
+        it('should return not_supported if domainNameValidator is not configured', async () => {
+            manager = new RecordsController({
+                store,
+                auth: store,
+                metrics: store,
+                config: store,
+                messenger: store,
+                privo: null,
+                domainNameValidator: null,
+            });
+
+            const result = await manager.reverifyCustomDomains({});
+
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_supported',
+                    errorMessage:
+                        'Custom domains are not supported on this server.',
+                })
+            );
+        });
+
+        it('should only check verified domains', async () => {
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            const result = await manager.reverifyCustomDomains({});
+
+            expect(result).toEqual(
+                success({
+                    checked: 2,
+                    failed: 0,
+                    unverifiedDomainIds: [],
+                })
+            );
+            expect(
+                domainNameValidator.validateDomainName
+            ).toHaveBeenCalledTimes(2);
+            expect(domainNameValidator.validateDomainName).toHaveBeenCalledWith(
+                'one.example.com',
+                'key-1',
+                'host.example.com'
+            );
+            expect(domainNameValidator.validateDomainName).toHaveBeenCalledWith(
+                'two.example.com',
+                'key-2',
+                'casualos.example.com'
+            );
+
+            expect(await store.getCustomDomainById('domain-1')).toMatchObject({
+                verified: true,
+                lastCheckedAtMs: 1000,
+                consecutiveFailedChecks: 0,
+            });
+            expect(await store.getCustomDomainById('domain-3')).toMatchObject({
+                verified: null,
+            });
+            expect(
+                (await store.getCustomDomainById('domain-3'))?.lastCheckedAtMs
+            ).toBeUndefined();
+        });
+
+        it('should not unverify a domain after a single failed check', async () => {
+            domainNameValidator.validateDomainName.mockImplementation(
+                async (domainName: string) =>
+                    domainName === 'one.example.com'
+                        ? failure({
+                              errorCode: 'not_found',
+                              errorMessage: 'No TXT record.',
+                          })
+                        : success()
+            );
+
+            const result = await manager.reverifyCustomDomains({});
+
+            expect(result).toEqual(
+                success({
+                    checked: 2,
+                    failed: 1,
+                    unverifiedDomainIds: [],
+                })
+            );
+            expect(await store.getCustomDomainById('domain-1')).toMatchObject({
+                verified: true,
+                lastCheckedAtMs: 1000,
+                consecutiveFailedChecks: 1,
+            });
+            expect(
+                await store.getVerifiedCustomDomainByName('one.example.com')
+            ).not.toBe(null);
+            expect(store.recordsNotifications).toEqual([]);
+        });
+
+        it('should unverify a domain after the configured number of failed checks in a row', async () => {
+            domainNameValidator.validateDomainName.mockImplementation(
+                async (domainName: string) =>
+                    domainName === 'one.example.com'
+                        ? failure({
+                              errorCode: 'not_found',
+                              errorMessage: 'No TXT record.',
+                          })
+                        : success()
+            );
+
+            for (let i = 0; i < 2; i++) {
+                const result = await manager.reverifyCustomDomains({
+                    maxConsecutiveFailures: 3,
+                });
+                expect(result).toEqual(
+                    success({
+                        checked: 2,
+                        failed: 1,
+                        unverifiedDomainIds: [],
+                    })
+                );
+            }
+
+            const result = await manager.reverifyCustomDomains({
+                maxConsecutiveFailures: 3,
+            });
+            expect(result).toEqual(
+                success({
+                    checked: 2,
+                    failed: 1,
+                    unverifiedDomainIds: ['domain-1'],
+                })
+            );
+
+            expect(await store.getCustomDomainById('domain-1')).toMatchObject({
+                verified: null,
+                lastCheckedAtMs: 1000,
+                consecutiveFailedChecks: 3,
+            });
+            expect(
+                await store.getVerifiedCustomDomainByName('one.example.com')
+            ).toBe(null);
+            expect(await store.getCustomDomainById('domain-2')).toMatchObject({
+                verified: true,
+                consecutiveFailedChecks: 0,
+            });
+
+            expect(store.recordsNotifications).toEqual([
+                {
+                    resource: 'custom_domain',
+                    action: 'unverified',
+                    recordName: null,
+                    resourceId: 'domain-1',
+                    domainName: 'one.example.com',
+                    studioId,
+                    comId: null,
+                    timeMs: 1000,
+                },
+            ]);
+
+            // Unverified domains are no longer checked
+            domainNameValidator.validateDomainName.mockClear();
+            const nextResult = await manager.reverifyCustomDomains({
+                maxConsecutiveFailures: 3,
+            });
+            expect(nextResult).toEqual(
+                success({
+                    checked: 1,
+                    failed: 0,
+                    unverifiedDomainIds: [],
+                })
+            );
+        });
+
+        it('should default to unverifying after 3 failed checks', async () => {
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'one.example.com',
+                studioId,
+                verificationKey: 'key-1',
+                verified: true,
+                consecutiveFailedChecks: 2,
+            });
+            domainNameValidator.validateDomainName.mockImplementation(
+                async (domainName: string) =>
+                    domainName === 'one.example.com'
+                        ? failure({
+                              errorCode: 'not_found',
+                              errorMessage: 'No TXT record.',
+                          })
+                        : success()
+            );
+
+            const result = await manager.reverifyCustomDomains({});
+
+            expect(result).toEqual(
+                success({
+                    checked: 2,
+                    failed: 1,
+                    unverifiedDomainIds: ['domain-1'],
+                })
+            );
+        });
+
+        it('should reset the failure count when a check succeeds', async () => {
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'one.example.com',
+                studioId,
+                verificationKey: 'key-1',
+                verified: true,
+                consecutiveFailedChecks: 2,
+            });
+            domainNameValidator.validateDomainName.mockResolvedValue(success());
+
+            await manager.reverifyCustomDomains({});
+
+            expect(await store.getCustomDomainById('domain-1')).toMatchObject({
+                verified: true,
+                consecutiveFailedChecks: 0,
+            });
+        });
+
+        it('should count errors thrown by the validator as failed checks', async () => {
+            domainNameValidator.validateDomainName.mockImplementation(
+                async (domainName: string) => {
+                    if (domainName === 'one.example.com') {
+                        const err = new Error('queryTxt ETIMEOUT') as any;
+                        err.code = 'ETIMEOUT';
+                        throw err;
+                    }
+                    return success();
+                }
+            );
+
+            const result = await manager.reverifyCustomDomains({
+                maxConsecutiveFailures: 1,
+            });
+
+            expect(result).toEqual(
+                success({
+                    checked: 2,
+                    failed: 1,
+                    unverifiedDomainIds: ['domain-1'],
+                })
+            );
+            expect(await store.getCustomDomainById('domain-1')).toMatchObject({
+                verified: null,
+                consecutiveFailedChecks: 1,
+            });
+        });
+
+        it('should check every domain when there are multiple pages', async () => {
+            for (let i = 0; i < 5; i++) {
+                await store.saveCustomDomain({
+                    id: `domain-page-${i}`,
+                    domainName: `page${i}.example.com`,
+                    studioId,
+                    verificationKey: `key-page-${i}`,
+                    verified: true,
+                });
+            }
+            domainNameValidator.validateDomainName.mockResolvedValue(
+                failure({
+                    errorCode: 'not_found',
+                    errorMessage: 'No TXT record.',
+                })
+            );
+
+            const result = await manager.reverifyCustomDomains({
+                maxConsecutiveFailures: 1,
+                batchSize: 2,
+            });
+
+            expect(result).toEqual(
+                success({
+                    checked: 7,
+                    failed: 7,
+                    unverifiedDomainIds: [
+                        'domain-1',
+                        'domain-2',
+                        'domain-page-0',
+                        'domain-page-1',
+                        'domain-page-2',
+                        'domain-page-3',
+                        'domain-page-4',
+                    ],
+                })
+            );
+        });
+    });
+
+    describe('getVerifiedCustomDomainByName()', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'studioId',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'studioId',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it.each([
+            ['customdomain.com'],
+            ['CustomDomain.COM'],
+            ['customdomain.com.'],
+        ])(
+            'should find the verified custom domain for %s',
+            async (hostname) => {
+                const result = await manager.getVerifiedCustomDomainByName(
+                    hostname
+                );
+                expect(result).toEqual(
+                    success(
+                        expect.objectContaining({
+                            id: 'domain-1',
+                            studioId: 'studioId',
+                        })
+                    )
+                );
+            }
+        );
+
+        it.each([
+            ['unverified.com'],
+            ['missing.com'],
+            ['https://customdomain.com'],
+            [''],
+        ])('should return null for %s', async (hostname) => {
+            const result = await manager.getVerifiedCustomDomainByName(
+                hostname
+            );
+            expect(result).toEqual(success(null));
+        });
+    });
+
+    describe('getCustomDomainInfo()', () => {
+        beforeEach(async () => {
+            await store.addStudio({
+                id: 'studioId',
+                displayName: 'Test Studio',
+                comId: 'comId1',
+                logoUrl: 'https://example.com/logo.png',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId: 'studioId',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'unverified.com',
+                studioId: 'studioId',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+        });
+
+        it.each([['customdomain.com'], ['CustomDomain.COM.']])(
+            'should return the info for the verified custom domain %s',
+            async (hostname) => {
+                const result = await manager.getCustomDomainInfo(hostname);
+                expect(result).toEqual(
+                    success({
+                        domainName: 'customdomain.com',
+                        studioId: 'studioId',
+                        comId: 'comId1',
+                        displayName: 'Test Studio',
+                        logoUrl: 'https://example.com/logo.png',
+                        appConfig: null,
+                    })
+                );
+            }
+        );
+
+        it('should include the app config of the domain', async () => {
+            await store.updateCustomDomainAppConfig('domain-1', {
+                customization: 'recordName.id',
+            });
+
+            const result = await manager.getCustomDomainInfo(
+                'customdomain.com'
+            );
+            expect(result).toEqual(
+                success({
+                    domainName: 'customdomain.com',
+                    studioId: 'studioId',
+                    comId: 'comId1',
+                    displayName: 'Test Studio',
+                    logoUrl: 'https://example.com/logo.png',
+                    appConfig: {
+                        customization: 'recordName.id',
+                    },
+                })
+            );
+        });
+
+        it('should not return the app config of unverified domains', async () => {
+            await store.updateCustomDomainAppConfig('domain-2', {
+                customization: 'recordName.id',
+            });
+
+            const result = await manager.getCustomDomainInfo('unverified.com');
+            expect(result).toEqual(
+                failure({
+                    errorCode: 'not_found',
+                    errorMessage: 'The custom domain was not found.',
+                })
+            );
+        });
+
+        it.each([['unverified.com'], ['missing.com'], ['https://x.com']])(
+            'should return not_found for %s',
+            async (hostname) => {
+                const result = await manager.getCustomDomainInfo(hostname);
+                expect(result).toEqual(
+                    failure({
+                        errorCode: 'not_found',
+                        errorMessage: 'The custom domain was not found.',
+                    })
+                );
+            }
+        );
+    });
+
+    describe('isTlsCertificateAllowed()', () => {
+        const notAllowed = failure({
+            errorCode: 'not_found',
+            errorMessage: 'TLS certificates are not allowed for the domain.',
+        });
+
+        beforeEach(async () => {
+            store.subscriptionConfiguration = createTestSubConfiguration(
+                (config) =>
+                    config
+                        .addSubscription('sub1', (sub) =>
+                            sub
+                                .withTier('comIdTier')
+                                .withAllDefaultFeatures()
+                                .withComId()
+                        )
+                        .addSubscription('sub2', (sub) =>
+                            sub.withTier('basicTier').withAllDefaultFeatures()
+                        )
+            );
+
+            await store.setConfiguration(METADATA_KEY, {
+                apiOrigin: 'https://api.example.com',
+                frontendOrigin: 'https://frontend.example.com',
+            });
+
+            await store.addStudio({
+                id: 'studio1',
+                displayName: 'Studio 1',
+                subscriptionId: 'sub1',
+                subscriptionStatus: 'active',
+            });
+            await store.addStudio({
+                id: 'studio2',
+                displayName: 'Studio 2',
+                subscriptionId: 'sub2',
+                subscriptionStatus: 'active',
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'verified.com',
+                studioId: 'studio2',
+                verificationKey: 'key-1',
+                verified: true,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-2',
+                domainName: 'pending.com',
+                studioId: 'studio1',
+                verificationKey: 'key-2',
+                verified: null,
+            });
+            await store.saveCustomDomain({
+                id: 'domain-3',
+                domainName: 'pending-no-features.com',
+                studioId: 'studio2',
+                verificationKey: 'key-3',
+                verified: null,
+            });
+        });
+
+        it.each([['verified.com'], ['Verified.COM.']])(
+            'should allow verified custom domains (%s)',
+            async (domain) => {
+                const result = await manager.isTlsCertificateAllowed({
+                    domain,
+                });
+                expect(result).toEqual(success());
+            }
+        );
+
+        it('should allow custom domains that are waiting for verification', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending.com',
+            });
+            expect(result).toEqual(success());
+        });
+
+        it('should not allow pending custom domains if the studio does not have comId features', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending-no-features.com',
+            });
+            expect(result).toEqual(notAllowed);
+        });
+
+        it('should not allow pending custom domains if custom domains are not supported', async () => {
+            manager = new RecordsController({
+                store,
+                auth: store,
+                metrics: store,
+                config: store,
+                messenger: store,
+                privo: null,
+                domainNameValidator: null,
+            });
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'pending.com',
+            });
+            expect(result).toEqual(notAllowed);
+        });
+
+        it.each([['frontend.example.com'], ['api.example.com']])(
+            'should allow the configured origin host name %s',
+            async (domain) => {
+                const result = await manager.isTlsCertificateAllowed({
+                    domain,
+                });
+                expect(result).toEqual(success());
+            }
+        );
+
+        it('should allow first-party host names', async () => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain: 'account.example.com',
+                firstPartyHostnames: ['account.example.com', 'other.com'],
+            });
+            expect(result).toEqual(success());
+        });
+
+        it.each([
+            ['unknown.com'],
+            ['sub.verified.com'],
+            ['https://verified.com'],
+            ['127.0.0.1'],
+            [''],
+        ])('should not allow %s', async (domain) => {
+            const result = await manager.isTlsCertificateAllowed({
+                domain,
+            });
+            expect(result).toEqual(notAllowed);
         });
     });
 
@@ -6717,6 +8948,31 @@ describe('RecordsController', () => {
 
             const result = await manager.getPlayerWebManifest(
                 'customdomain.com'
+            );
+            expect(result).toEqual(success(studioManifest));
+        });
+
+        it('should normalize the hostname before looking up the custom domain', async () => {
+            const studioManifest = WEB_MANIFEST_SCHEMA.parse({
+                name: 'Custom Domain Test',
+                short_name: 'CD Test',
+            } satisfies z.input<typeof WEB_MANIFEST_SCHEMA>);
+            await store.addStudio({
+                id: studioId,
+                displayName: 'Test Studio',
+                playerWebManifest: studioManifest,
+            });
+
+            await store.saveCustomDomain({
+                id: 'domain-1',
+                domainName: 'customdomain.com',
+                studioId,
+                verificationKey: 'key-1',
+                verified: true,
+            });
+
+            const result = await manager.getPlayerWebManifest(
+                'CustomDomain.com.'
             );
             expect(result).toEqual(success(studioManifest));
         });
