@@ -77,11 +77,23 @@ export interface BedrockAIChatOptions {
     region: string;
 
     /**
+     * Amazon Bedrock API key.
+     *
+     * This is the bearer token AWS issues for Bedrock (the same value as the
+     * `AWS_BEARER_TOKEN_BEDROCK` environment variable). When set, requests are
+     * signed with HTTP bearer authentication and this key is preferred over
+     * IAM access keys and the default credential chain.
+     */
+    apiKey?: string;
+
+    /**
      * Optional AWS access key ID.
      *
-     * When omitted, along with {@link secretAccessKey}, the AWS SDK default
-     * credential provider chain is used. That chain includes environment
-     * variables, the shared credentials file, and IAM roles.
+     * Used only when {@link apiKey} is omitted. When this and
+     * {@link secretAccessKey} are also omitted, the AWS SDK default resolution
+     * is used. That resolution checks `AWS_BEARER_TOKEN_BEDROCK` and then the
+     * default credential provider chain (environment variables, the shared
+     * credentials file, and IAM roles).
      */
     accessKeyId?: string;
 
@@ -135,16 +147,25 @@ export class BedrockAIChatInterface implements AIChatInterface {
             );
         }
 
+        const apiKey = options.apiKey?.trim();
         const hasAccessKey = !!options.accessKeyId;
         const hasSecret = !!options.secretAccessKey;
         if (hasAccessKey !== hasSecret) {
             throw new Error(
-                'Bedrock accessKeyId and secretAccessKey must be provided together. Omit both to use the AWS default credential provider chain.'
+                'Bedrock accessKeyId and secretAccessKey must be provided together. Omit both to use bedrock.apiKey or the AWS default credential provider chain.'
             );
         }
         if (options.sessionToken && !hasAccessKey) {
             throw new Error(
                 'Bedrock sessionToken requires accessKeyId and secretAccessKey.'
+            );
+        }
+        if (
+            apiKey &&
+            (hasAccessKey || hasSecret || options.sessionToken)
+        ) {
+            console.warn(
+                '[BedrockAIChatInterface] bedrock.apiKey is set, so accessKeyId, secretAccessKey, and sessionToken are not used.'
             );
         }
 
@@ -154,17 +175,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
             new BedrockRuntimeClient({
                 region: options.region.trim(),
                 ...(options.endpoint ? { endpoint: options.endpoint } : {}),
-                ...(hasAccessKey
-                    ? {
-                          credentials: {
-                              accessKeyId: options.accessKeyId,
-                              secretAccessKey: options.secretAccessKey,
-                              ...(options.sessionToken
-                                  ? { sessionToken: options.sessionToken }
-                                  : {}),
-                          },
-                      }
-                    : {}),
+                ...bedrockAuthConfig(options, apiKey),
             });
     }
 
@@ -355,6 +366,47 @@ export class BedrockAIChatInterface implements AIChatInterface {
             throw err;
         }
     }
+}
+
+/**
+ * Auth settings for the Bedrock Runtime client.
+ *
+ * Precedence:
+ * 1. `apiKey` uses HTTP bearer auth (`Authorization: Bearer <apiKey>`).
+ * 2. An access key pair uses SigV4 with those static credentials.
+ * 3. Otherwise the client is left unset so the SDK can resolve
+ *    `AWS_BEARER_TOKEN_BEDROCK` and then the default credential chain.
+ *
+ * Bearer auth has to be selected explicitly. With no preference, this SDK
+ * tries SigV4 first and never reaches the token.
+ */
+function bedrockAuthConfig(
+    options: BedrockAIChatOptions,
+    apiKey: string | undefined
+): Pick<
+    ConstructorParameters<typeof BedrockRuntimeClient>[0],
+    'token' | 'authSchemePreference' | 'credentials'
+> {
+    if (apiKey) {
+        return {
+            token: { token: apiKey },
+            authSchemePreference: ['httpBearerAuth'],
+        };
+    }
+
+    if (options.accessKeyId && options.secretAccessKey) {
+        return {
+            credentials: {
+                accessKeyId: options.accessKeyId,
+                secretAccessKey: options.secretAccessKey,
+                ...(options.sessionToken
+                    ? { sessionToken: options.sessionToken }
+                    : {}),
+            },
+        };
+    }
+
+    return {};
 }
 
 interface OpenToolUse {

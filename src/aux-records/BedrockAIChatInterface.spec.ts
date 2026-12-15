@@ -53,6 +53,7 @@ const MODEL = 'anthropic.claude-3-5-sonnet-20241022-v2:0';
 describe('BedrockAIChatInterface', () => {
     let errorSpy: jest.SpyInstance;
     let logSpy: jest.SpyInstance;
+    let warnSpy: jest.SpyInstance;
 
     beforeEach(() => {
         errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {
@@ -60,6 +61,9 @@ describe('BedrockAIChatInterface', () => {
         });
         logSpy = jest.spyOn(console, 'log').mockImplementation(() => {
             // Token logs are covered by the returned usage.
+        });
+        warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {
+            // Precedence warnings are asserted through the client config.
         });
         sendMock.mockReset();
         ClientMock.mockClear();
@@ -70,6 +74,7 @@ describe('BedrockAIChatInterface', () => {
     afterEach(() => {
         errorSpy.mockRestore();
         logSpy.mockRestore();
+        warnSpy.mockRestore();
     });
 
     describe('constructor', () => {
@@ -81,6 +86,38 @@ describe('BedrockAIChatInterface', () => {
             expect(ClientMock).toHaveBeenCalledWith({
                 region: 'us-west-2',
             });
+        });
+
+        it('sends a Bedrock API key as an HTTP bearer token', () => {
+            new BedrockAIChatInterface({
+                region: 'us-east-1',
+                apiKey: ' bedrock-api-key ',
+                endpoint: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+            });
+
+            expect(ClientMock).toHaveBeenCalledWith({
+                region: 'us-east-1',
+                endpoint: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+                token: { token: 'bedrock-api-key' },
+                authSchemePreference: ['httpBearerAuth'],
+            });
+        });
+
+        it('prefers the API key over IAM access keys', () => {
+            new BedrockAIChatInterface({
+                region: 'us-east-1',
+                apiKey: 'bedrock-api-key',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
+                sessionToken: 'token',
+            });
+
+            expect(ClientMock).toHaveBeenCalledWith({
+                region: 'us-east-1',
+                token: { token: 'bedrock-api-key' },
+                authSchemePreference: ['httpBearerAuth'],
+            });
+            expect(warnSpy).toHaveBeenCalled();
         });
 
         it('passes explicit credentials, a session token, and an endpoint', () => {

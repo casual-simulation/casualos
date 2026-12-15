@@ -58,6 +58,7 @@ export type {
     AICreateOpenAIRealtimeSessionTokenFailure,
 } from './AIController';
 export * from './AIChatInterface';
+export * from './AIChatModels';
 export * from './OpenAIChatInterface';
 export * from './AIGenerateSkyboxInterface';
 export * from './BlockadeLabsGenerateSkyboxInterface';

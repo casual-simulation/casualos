@@ -40,7 +40,7 @@ A full-featured HTTP and WebSocket server that orchestrates multiple specialized
 
 ### AI & Machine Learning
 
--   **AI Chat**: Multi-model chat interface (OpenAI, Anthropic, Google, AWS Bedrock)
+-   **AI Chat**: Multi-model chat interface (OpenAI, Anthropic, Google, AWS Bedrock). Bedrock authenticates with `bedrock.apiKey` (an Amazon Bedrock API key). IAM access keys and the AWS default credential chain are fallbacks. Model ids listed as strings use `ai.chat.provider`, so a Bedrock default does not repeat the provider on every model.
 -   **Image Generation**: AI-powered image creation (OpenAI DALL-E, Stability AI)
 -   **Skybox Generation**: 360° skybox generation (Blockade Labs)
 -   **3D Model Generation**: AI-driven 3D model creation (Sloyd)

@@ -10,24 +10,28 @@
 
     -   Uses the Bedrock Runtime Converse and ConverseStream APIs, so one integration works across Bedrock model families that support Converse (for example Claude, Nova, Llama, and Mistral).
     -   Supports system messages, multi-turn history, base64 images (`png`, `jpeg`, `gif`, and `webp`), token usage, and function-call history. Function calls are mapped to Bedrock tool use. The native response is available on the `bedrock` property.
-    -   Credentials use the AWS SDK default provider chain (environment variables, the shared credentials file, or an IAM role) unless `accessKeyId` and `secretAccessKey` are set.
+    -   Authenticate with a Bedrock API key. Set `bedrock.apiKey` to the bearer token from the Bedrock console (the same value as `AWS_BEARER_TOKEN_BEDROCK`). That is the recommended configuration, and it matches how the other chat providers take an `apiKey`.
+    -   When `ai.chat.provider` is `"bedrock"`, `allowedModels` can be a plain list of model ids. Each string uses that default provider, the same way it does for OpenAI, Google, and Anthropic. An entry can still be `{ "provider": "openai", "model": "gpt-4o" }` when one model should use a different provider.
+    -   Credential precedence is:
+        1. `bedrock.apiKey` — HTTP bearer authentication.
+        2. `bedrock.accessKeyId` and `bedrock.secretAccessKey` (optional `sessionToken`) — IAM SigV4 credentials. These are ignored when `apiKey` is set.
+        3. Otherwise the AWS SDK resolves credentials itself: `AWS_BEARER_TOKEN_BEDROCK` when that environment variable is set, then the default credential provider chain (environment variables, the shared credentials file, or an IAM role).
     -   Prompt caching is off unless `bedrock.promptCaching` is `true`, because Bedrock rejects cache checkpoints on models that do not support them.
     -   Configure it with `SERVER_CONFIG`:
 
         ```json
         {
             "bedrock": {
-                "region": "us-east-1"
+                "region": "us-east-1",
+                "apiKey": "your-bedrock-api-key"
             },
             "ai": {
                 "chat": {
                     "provider": "bedrock",
                     "defaultModel": "anthropic.claude-3-5-sonnet-20241022-v2:0",
                     "allowedModels": [
-                        {
-                            "provider": "bedrock",
-                            "model": "anthropic.claude-3-5-sonnet-20241022-v2:0"
-                        }
+                        "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                        "amazon.nova-lite-v1:0"
                     ],
                     "allowedSubscriptionTiers": true
                 }

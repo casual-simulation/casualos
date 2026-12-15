@@ -876,19 +876,26 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                 .describe(
                     'The AWS region that Bedrock Runtime requests should be sent to. For example, "us-east-1".'
                 ),
+            apiKey: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    'Amazon Bedrock API key. This is the recommended way to authenticate. It is sent as an HTTP bearer token, the same credential as the AWS_BEARER_TOKEN_BEDROCK environment variable. When set, it is used instead of accessKeyId/secretAccessKey and instead of the default credential chain.'
+                ),
             accessKeyId: z
                 .string()
                 .min(1)
                 .optional()
                 .describe(
-                    'Optional AWS access key ID. When omitted, the AWS SDK default credential provider chain is used (environment variables, the shared credentials file, and IAM roles).'
+                    'Optional AWS access key ID. Used only when apiKey is omitted. When apiKey, accessKeyId, and secretAccessKey are all omitted, the AWS SDK resolves AWS_BEARER_TOKEN_BEDROCK and then the default credential provider chain (environment variables, the shared credentials file, and IAM roles).'
                 ),
             secretAccessKey: z
                 .string()
                 .min(1)
                 .optional()
                 .describe(
-                    'Optional AWS secret access key. Required when accessKeyId is set. When both are omitted, the AWS SDK default credential provider chain is used.'
+                    'Optional AWS secret access key. Required when accessKeyId is set. Used only when apiKey is omitted.'
                 ),
             sessionToken: z
                 .string()
@@ -1036,7 +1043,7 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                     )
                     .min(1)
                     .describe(
-                        'The list of models that are allowed to be used for Chat AI requets.'
+                        'The list of models that are allowed for Chat AI requests. A string uses the default provider above, so a Bedrock server can list model ids directly (for example ["anthropic.claude-3-5-sonnet-20241022-v2:0", "amazon.nova-lite-v1:0"]). An object { provider, model } selects a different provider for that model. Omitting provider on the object also uses the default provider.'
                     ),
                 allowedSubscriptionTiers: z
                     .union([z.literal(true), z.array(z.string())])
@@ -1641,7 +1648,7 @@ Because repo/add_updates is a very common permission, we periodically cache perm
         bedrock: bedrockAiSchema
             .optional()
             .describe(
-                'AWS Bedrock options. If omitted, then it will not be possible to use AWS Bedrock chat models. When accessKeyId and secretAccessKey are omitted, the AWS SDK default credential provider chain is used.'
+                'AWS Bedrock options. If omitted, then it will not be possible to use AWS Bedrock chat models. Set apiKey to authenticate with a Bedrock API key. When apiKey, accessKeyId, and secretAccessKey are omitted, the AWS SDK resolves AWS_BEARER_TOKEN_BEDROCK and then the default credential provider chain.'
             ),
         humeai: humeAiSchema
             .optional()

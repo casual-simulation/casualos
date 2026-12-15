@@ -2375,10 +2375,7 @@ describe('serverConfigSchema', () => {
                             'anthropic.claude-3-5-sonnet-20241022-v2:0',
                         allowedModels: [
                             'anthropic.claude-3-5-sonnet-20241022-v2:0',
-                            {
-                                provider: 'bedrock',
-                                model: 'us.amazon.nova-lite-v1:0',
-                            },
+                            'amazon.nova-lite-v1:0',
                         ],
                         allowedSubscriptionTiers: true,
                     },
@@ -2393,9 +2390,76 @@ describe('serverConfigSchema', () => {
                 region: 'us-east-1',
             });
             expect(result.data.ai.chat.provider).toBe('bedrock');
-            expect(result.data.ai.chat.allowedModels[1]).toEqual({
-                provider: 'bedrock',
-                model: 'us.amazon.nova-lite-v1:0',
+            expect(result.data.ai.chat.allowedModels).toEqual([
+                'anthropic.claude-3-5-sonnet-20241022-v2:0',
+                'amazon.nova-lite-v1:0',
+            ]);
+        });
+
+        it('should still accept an explicit provider on an allowed model', () => {
+            const result = serverConfigSchema.safeParse({
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'amazon.nova-lite-v1:0',
+                        allowedModels: [
+                            'amazon.nova-lite-v1:0',
+                            { model: 'amazon.nova-pro-v1:0' },
+                            { provider: 'openai', model: 'gpt-4o' },
+                        ],
+                        allowedSubscriptionTiers: true,
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.ai.chat.allowedModels).toEqual([
+                'amazon.nova-lite-v1:0',
+                { model: 'amazon.nova-pro-v1:0' },
+                { provider: 'openai', model: 'gpt-4o' },
+            ]);
+        });
+
+        it('should parse a Bedrock API key', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+                apiKey: 'bedrock-api-key',
+            });
+        });
+
+        it('should keep IAM keys when an API key is also set', () => {
+            const result = serverConfigSchema.safeParse({
+                bedrock: {
+                    region: 'us-east-1',
+                    apiKey: 'bedrock-api-key',
+                    accessKeyId: 'AKIAEXAMPLE',
+                    secretAccessKey: 'secret',
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.bedrock).toEqual({
+                region: 'us-east-1',
+                apiKey: 'bedrock-api-key',
+                accessKeyId: 'AKIAEXAMPLE',
+                secretAccessKey: 'secret',
             });
         });
 

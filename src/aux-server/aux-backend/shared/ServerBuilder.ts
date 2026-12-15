@@ -83,6 +83,7 @@ import {
     LoomController,
     AnthropicAIChatInterface,
     BedrockAIChatInterface,
+    mapAllowedChatModels,
     WebhookRecordsController,
     ProxyController,
     cleanupObject,
@@ -1770,6 +1771,7 @@ export class ServerBuilder implements SubscriptionLike {
             console.log('[ServerBuilder] Using AWS Bedrock Chat.');
             this._bedrockAIChatInterface = new BedrockAIChatInterface({
                 region: options.bedrock.region,
+                apiKey: options.bedrock.apiKey,
                 accessKeyId: options.bedrock.accessKeyId,
                 secretAccessKey: options.bedrock.secretAccessKey,
                 sessionToken: options.bedrock.sessionToken,
@@ -1834,16 +1836,18 @@ export class ServerBuilder implements SubscriptionLike {
         };
 
         if (options.ai.chat) {
-            const allowedChatModels: AllowedAIChatModel[] = [];
+            const allowedChatModels: AllowedAIChatModel[] =
+                mapAllowedChatModels(
+                    options.ai.chat.provider,
+                    options.ai.chat.allowedModels
+                );
             this._customChatInterfaces = {};
 
             for (let model of options.ai.chat.allowedModels) {
-                if (typeof model === 'string') {
-                    allowedChatModels.push({
-                        provider: options.ai.chat.provider,
-                        model: model,
-                    });
-                } else if (model.provider === 'custom-openai-completions') {
+                if (
+                    typeof model !== 'string' &&
+                    model.provider === 'custom-openai-completions'
+                ) {
                     console.log(
                         `[ServerBuilder] Using Custom OpenAI Chat Interface: ${
                             model.name
@@ -1857,17 +1861,6 @@ export class ServerBuilder implements SubscriptionLike {
                             providerName: model.name,
                             additionalProperties: model.additionalProperties,
                         });
-                    for (let m of model.models) {
-                        allowedChatModels.push({
-                            provider: model.name,
-                            model: m,
-                        });
-                    }
-                } else {
-                    allowedChatModels.push({
-                        provider: model.provider,
-                        model: model.model,
-                    });
                 }
             }
 
