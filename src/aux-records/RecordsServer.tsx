@@ -67,6 +67,7 @@ import {
 import type { PolicyController } from './PolicyController';
 import type { SharedPermissionsController } from './SharedPermissionsController';
 import type { ServiceAccountController } from './ServiceAccountController';
+import type { OpenIDServerController } from './OpenIDServerController';
 import { getServiceRequestSignature } from './ServiceAccountUtils';
 import { getServerConfigJsonSchema } from './ServerConfig';
 import type { AIController } from './AIController';
@@ -531,6 +532,12 @@ export interface RecordsServerOptions {
      * If null, then service accounts are not supported.
      */
     serviceAccountController?: ServiceAccountController | null;
+
+    /**
+     * The controller that should be used for acting as an OpenID Connect server (identity provider).
+     * If null, then the OpenID Connect server endpoints are not supported.
+     */
+    openIdServerController?: OpenIDServerController | null;
 }
 
 /**
@@ -561,6 +568,7 @@ export class RecordsServer {
     private _linkPreviewController: LinkPreviewController | null;
     private _sharedPermissionsController: SharedPermissionsController | null;
     private _serviceAccountController: ServiceAccountController | null;
+    private _openIdServerController: OpenIDServerController | null;
 
     /**
      * The set of origins that are allowed for API requests.
@@ -651,6 +659,7 @@ export class RecordsServer {
         linkPreviewController,
         sharedPermissionsController,
         serviceAccountController,
+        openIdServerController,
     }: RecordsServerOptions) {
         this._allowedAccountOrigins = allowedAccountOrigins;
         this._allowedApiOrigins = allowedApiOrigins;
@@ -690,6 +699,7 @@ export class RecordsServer {
         this._linkPreviewController = linkPreviewController ?? null;
         this._sharedPermissionsController = sharedPermissionsController ?? null;
         this._serviceAccountController = serviceAccountController ?? null;
+        this._openIdServerController = openIdServerController ?? null;
         this._tracer = trace.getTracer(
             'RecordsServer',
             typeof GIT_TAG === 'undefined' ? undefined : GIT_TAG
@@ -8286,6 +8296,15 @@ export class RecordsServer {
         });
 
         this.addRoute({
+            method: 'GET',
+            path: '/api/v2/oidc/jwks',
+            name: 'openIdServerJwks',
+            // The JWKS is public and is fetched by OpenID Connect clients (relying parties) from any origin.
+            allowedOrigins: true,
+            handler: () => this._getOpenIdServerJwks(),
+        });
+
+        this.addRoute({
             method: 'POST',
             path: '/api/stripeWebhook',
             name: 'stripeWebhook',
@@ -9318,6 +9337,29 @@ export class RecordsServer {
     ) {
         const connectionId = request.connectionId;
         await this._websocketController.uploadRequest(connectionId, requestId);
+    }
+
+    private async _getOpenIdServerJwks(): Promise<GenericHttpResponse> {
+        if (!this._openIdServerController) {
+            return returnResult({
+                success: false,
+                errorCode: 'not_supported',
+                errorMessage:
+                    'This server is not configured as an OpenID Connect server.',
+            });
+        }
+
+        const jwks = await this._openIdServerController.getJwks();
+        return {
+            statusCode: 200,
+            body: JSON.stringify(jwks),
+            headers: {
+                'content-type': 'application/jwk-set+json',
+                'cache-control': 'public, max-age=300',
+                // The keys are public, so any website may read them.
+                'Access-Control-Allow-Origin': '*',
+            },
+        };
     }
 
     private async _stripeWebhook(

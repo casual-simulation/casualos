@@ -165,6 +165,11 @@
     -   The endpoint is public and does not require a session key.
     -   The schema describes the config that the server accepts (before defaults are applied). Validations that JSON Schema cannot express, like custom refinements, are left out.
     -   Added `getServerConfigJsonSchema()` to `@casual-simulation/aux-records`.
+-   Started work on letting CasualOS act as an OpenID Connect server (identity provider) ([#625](https://github.com/casual-simulation/casualos/issues/625)).
+    -   This first step adds the signing keys and the JWKS endpoint. Clients cannot log in through CasualOS yet. The design and the remaining phases are described in `src/aux-records/OpenIDServer.md`.
+    -   Added the `openIdServer` server config option. It sets the `issuer` and the `signingKeys` (`RS256`, `ES256`, or `EdDSA` PKCS#8 PEM keys) that tokens are signed with. A key can have only a `publicKey`, so it stays published during key rotation, and `activeSigningKeyId` selects the key that signs new tokens.
+    -   Added the `GET /api/v2/oidc/jwks` endpoint. It returns the public halves of the signing keys as a JSON Web Key Set, and any origin can read it.
+    -   Added the `OpenIDServerController` to `@casual-simulation/aux-records`. It loads the keys and signs and verifies tokens.
 
 ### :bug: Bug Fixes
 

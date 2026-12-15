@@ -46,6 +46,7 @@ export * from './PolicyController';
 export * from './PolicyStore';
 export * from './SharedPermissionsController';
 export * from './ServiceAccountController';
+export * from './OpenIDServerController';
 export * from './SharedPermissionsStore';
 
 export type {

@@ -258,6 +258,10 @@ export function constructServerBuilder(
         builder.useServiceAccounts();
     }
 
+    if (config.openIdServer) {
+        builder.useOpenIDServer();
+    }
+
     if (config.rekognition?.moderation && config.s3) {
         builder.useRekognitionModeration();
     }
