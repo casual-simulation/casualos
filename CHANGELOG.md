@@ -6,6 +6,41 @@
 
 ### :rocket: Features
 
+-   Added support for [AWS Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html) chat models to `ai.chat()` and `ai.stream.chat()`.
+
+    -   Uses the Bedrock Runtime Converse and ConverseStream APIs, so one integration works across Bedrock model families that support Converse (for example Claude, Nova, Llama, and Mistral).
+    -   Supports system messages, multi-turn history, base64 images (`png`, `jpeg`, `gif`, and `webp`), token usage, and function-call history. Function calls are mapped to Bedrock tool use. The native response is available on the `bedrock` property.
+    -   Authenticate with a Bedrock API key. Set `bedrock.apiKey` to the bearer token from the Bedrock console (the same value as `AWS_BEARER_TOKEN_BEDROCK`). That is the recommended configuration, and it matches how the other chat providers take an `apiKey`.
+    -   When `ai.chat.provider` is `"bedrock"`, `allowedModels` can be a plain list of model ids. Each string uses that default provider, the same way it does for OpenAI, Google, and Anthropic. An entry can still be `{ "provider": "openai", "model": "gpt-4o" }` when one model should use a different provider.
+    -   Newer Claude models on Bedrock must be called with a cross-region inference profile id (`us.`, `eu.`, or `apac.` prefix), for example `us.anthropic.claude-sonnet-4-6`. The bare foundation-model id is rejected.
+    -   Some Bedrock models reject Converse inference fields. `us.amazon.ergo-1.0` returns a ValidationException for `temperature` (`This model doesn't support the temperature field`). The Bedrock provider retries that request once without the rejected field (`temperature`, `topP`/`top_p`, or `maxTokens`/`max_tokens`) and remembers the rejection for that model. A stream is retried only when no output has been sent yet. Optional `bedrock.unsupportedInferenceParameters` pre-declares those fields per model id so the first request skips them.
+    -   Credential precedence is:
+        1. `bedrock.apiKey` — HTTP bearer authentication.
+        2. `bedrock.accessKeyId` and `bedrock.secretAccessKey` (optional `sessionToken`) — IAM SigV4 credentials. These are ignored when `apiKey` is set.
+        3. Otherwise the AWS SDK resolves credentials itself: `AWS_BEARER_TOKEN_BEDROCK` when that environment variable is set, then the default credential provider chain (environment variables, the shared credentials file, or an IAM role).
+    -   Prompt caching is off unless `bedrock.promptCaching` is `true`, because Bedrock rejects cache checkpoints on models that do not support them.
+    -   Configure it with `SERVER_CONFIG`:
+
+        ```json
+        {
+            "bedrock": {
+                "region": "us-east-1",
+                "apiKey": "your-bedrock-api-key"
+            },
+            "ai": {
+                "chat": {
+                    "provider": "bedrock",
+                    "defaultModel": "us.anthropic.claude-sonnet-4-6",
+                    "allowedModels": [
+                        "us.anthropic.claude-sonnet-4-6",
+                        "amazon.nova-lite-v1:0"
+                    ],
+                    "allowedSubscriptionTiers": true
+                }
+            }
+        }
+        ```
+
 -   Added support for "shared" permissions.
     -   Shared permissions are marker-based permissions that must be requested by one user and accepted
         by another user before they take effect. Once accepted, both users are granted the permission
@@ -168,6 +203,7 @@
 
 ### :bug: Bug Fixes
 
+-   Fixed `ai.listChatModels()`, `ai.chat()`, and `ai.stream.chat()` failing for a user with no subscription period. Usage queries were sending `createdAt` bounds of `null`, which SQLite Prisma rejects (`Argument lt must not be null`). This happened for every chat provider, including Bedrock, when `allowedSubscriptionTiers` allows the user and no default subscription period was configured. AI usage queries now use the configured `defaultFeatures.defaultPeriodLength`, or one month when that is missing. Subscription feature checks still see a missing period when none is configured, so an active subscription without stored period dates keeps its features. Metrics queries omit the date filter if a bound is still missing. Chat token usage is still recorded in the shared `AiChatMetrics` table for every provider.
 -   Fixed an issue where the inst records client would send a separate `repo/add_updates` message for every unacknowledged update when reconnecting to (or resending updates to) the server. A client that had built up a lot of updates while offline could overwhelm and crash the server when it reconnected. The client now batches all pending updates for a branch into a single `repo/add_updates` message. For branches that use the yjs `updates` protocol, the pending updates are also merged into a single yjs update on the client before they are sent.
 -   Fixed an issue where the inst records client would try to send updates over a disconnected socket instead of holding them until it reconnects. The check that skips sending while disconnected compared the branch name against the full record/inst/branch key, so it never matched.
 -   Fixed websocket connections ignoring the `server.proxy.trust` setting. The client IP address of a websocket connection (used for rate limiting and logging) was always the address of the closest proxy, so all clients behind a load balancer or ingress shared one rate limit. Websocket connections now get their client IP address the same way HTTP requests do, by following the `X-Forwarded-For` header through trusted proxies.
