@@ -17,8 +17,10 @@
  */
 import { DateTime } from 'luxon';
 import {
+    getConfiguredSubscriptionPeriod,
     getDefaultSubscriptionPeriod,
     numericPeriodBounds,
+    withUsagePeriod,
 } from './SubscriptionPeriod';
 
 describe('getDefaultSubscriptionPeriod()', () => {
@@ -32,9 +34,9 @@ describe('getDefaultSubscriptionPeriod()', () => {
         expect(getDefaultSubscriptionPeriod(undefined, now)).toEqual(
             getDefaultSubscriptionPeriod(null, now)
         );
-        expect(getDefaultSubscriptionPeriod({ days: 0, months: 0 }, now)).toEqual(
-            getDefaultSubscriptionPeriod(null, now)
-        );
+        expect(
+            getDefaultSubscriptionPeriod({ days: 0, months: 0 }, now)
+        ).toEqual(getDefaultSubscriptionPeriod(null, now));
     });
 
     it('uses the configured period length', () => {
@@ -44,6 +46,64 @@ describe('getDefaultSubscriptionPeriod()', () => {
             currentPeriodStartMs: now.minus({ days: 7, months: 0 }).toMillis(),
             currentPeriodEndMs: now.toMillis(),
         });
+    });
+});
+
+describe('getConfiguredSubscriptionPeriod()', () => {
+    const now = DateTime.fromISO('2026-03-15T12:00:00.000Z', { zone: 'utc' });
+
+    it('leaves bounds null when no default period is configured', () => {
+        expect(getConfiguredSubscriptionPeriod(null, now)).toEqual({
+            currentPeriodStartMs: null,
+            currentPeriodEndMs: null,
+        });
+        expect(
+            getConfiguredSubscriptionPeriod({ days: 0, months: 0 }, now)
+        ).toEqual({
+            currentPeriodStartMs: null,
+            currentPeriodEndMs: null,
+        });
+    });
+
+    it('uses the configured period length', () => {
+        expect(
+            getConfiguredSubscriptionPeriod({ days: 7, months: 0 }, now)
+        ).toEqual(getDefaultSubscriptionPeriod({ days: 7, months: 0 }, now));
+    });
+});
+
+describe('withUsagePeriod()', () => {
+    const now = DateTime.fromISO('2026-03-15T12:00:00.000Z', { zone: 'utc' });
+
+    it('keeps an existing period', () => {
+        expect(
+            withUsagePeriod(
+                {
+                    currentPeriodStartMs: 10,
+                    currentPeriodEndMs: 20,
+                    subscriptionId: 'sub1',
+                },
+                null,
+                now
+            )
+        ).toEqual({
+            currentPeriodStartMs: 10,
+            currentPeriodEndMs: 20,
+            subscriptionId: 'sub1',
+        });
+    });
+
+    it('fills missing bounds with a one month window', () => {
+        expect(
+            withUsagePeriod(
+                {
+                    currentPeriodStartMs: null,
+                    currentPeriodEndMs: null,
+                },
+                null,
+                now
+            )
+        ).toEqual(getDefaultSubscriptionPeriod(null, now));
     });
 });
 

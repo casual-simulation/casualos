@@ -37,8 +37,9 @@ import type {
     SubscriptionFilter,
 } from '@casual-simulation/aux-records';
 import {
-    getDefaultSubscriptionPeriod,
+    getConfiguredSubscriptionPeriod,
     numericPeriodBounds,
+    withUsagePeriod,
 } from '@casual-simulation/aux-records';
 import type { Collection, FilterQuery, Db } from 'mongodb';
 import type { DataRecord } from './MongoDBDataRecordsStore';
@@ -54,9 +55,7 @@ function createdAtPeriod(metrics: {
         metrics.currentPeriodStartMs,
         metrics.currentPeriodEndMs
     );
-    return period
-        ? { createdAtMs: { $gte: period.gte, $lt: period.lt } }
-        : {};
+    return period ? { createdAtMs: { $gte: period.gte, $lt: period.lt } } : {};
 }
 
 export const CHAT_METRICS_COLLECTION = 'chatMetrics';
@@ -150,7 +149,9 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiImageMetrics(
         filter: SubscriptionFilter
     ): Promise<AIImageSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AIImageMetrics> = {
             ...createdAtPeriod(metrics),
         };
@@ -191,7 +192,9 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiSkyboxMetrics(
         filter: SubscriptionFilter
     ): Promise<AISkyboxSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AISkyboxMetrics> = {
             ...createdAtPeriod(metrics),
         };
@@ -241,7 +244,9 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiChatMetrics(
         filter: SubscriptionFilter
     ): Promise<AIChatSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AIChatMetrics> = {
             ...createdAtPeriod(metrics),
         };
@@ -453,7 +458,20 @@ export class MongoDBMetricsStore implements MetricsStore {
 
     private async _getDefaultSubscriptionPeriod() {
         const config = await this._config.getSubscriptionConfiguration();
-        return getDefaultSubscriptionPeriod(
+        return getConfiguredSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
+    }
+
+    private async _withUsagePeriod<
+        T extends {
+            currentPeriodStartMs: number | null;
+            currentPeriodEndMs: number | null;
+        }
+    >(metrics: T) {
+        const config = await this._config.getSubscriptionConfiguration();
+        return withUsagePeriod(
+            metrics,
             config?.defaultFeatures?.defaultPeriodLength
         );
     }

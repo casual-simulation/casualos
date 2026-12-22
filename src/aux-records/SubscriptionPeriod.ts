@@ -33,6 +33,11 @@ export const DEFAULT_UNSUBSCRIBED_PERIOD_LENGTH: DurationLikeObject = {
  *
  * A missing or zero-length configured period falls back to one month so
  * metrics queries never receive null bounds.
+ *
+ * This window ends at `now`. Subscription feature checks must not use it:
+ * `isActiveSubscription()` treats a period as over once the clock passes
+ * `currentPeriodEndMs`, so a window that ends at the moment metrics are
+ * loaded would deny features on the next check.
  */
 export function getDefaultSubscriptionPeriod(
     defaultPeriodLength?: DurationLikeObject | null,
@@ -46,6 +51,62 @@ export function getDefaultSubscriptionPeriod(
     return {
         currentPeriodStartMs: periodStart.toMillis(),
         currentPeriodEndMs: now.toMillis(),
+    };
+}
+
+/**
+ * Period bounds stored on subscription metrics.
+ *
+ * When `defaultFeatures.defaultPeriodLength` is missing, both bounds stay
+ * null so feature checks keep treating the subscription status on its own.
+ * AI usage queries fill those nulls with {@link getDefaultSubscriptionPeriod}.
+ */
+export function getConfiguredSubscriptionPeriod(
+    defaultPeriodLength?: DurationLikeObject | null,
+    now: DateTime = DateTime.utc()
+): {
+    currentPeriodStartMs: number | null;
+    currentPeriodEndMs: number | null;
+} {
+    if (!hasPositiveLength(defaultPeriodLength)) {
+        return {
+            currentPeriodStartMs: null,
+            currentPeriodEndMs: null,
+        };
+    }
+
+    return getDefaultSubscriptionPeriod(defaultPeriodLength, now);
+}
+
+/**
+ * Ensures an AI usage query has numeric period bounds.
+ *
+ * Existing bounds are kept. Missing bounds use the configured default
+ * period length, or one month when that is unset.
+ */
+export function withUsagePeriod<
+    T extends {
+        currentPeriodStartMs: number | null;
+        currentPeriodEndMs: number | null;
+    }
+>(
+    metrics: T,
+    defaultPeriodLength?: DurationLikeObject | null,
+    now: DateTime = DateTime.utc()
+): T & { currentPeriodStartMs: number; currentPeriodEndMs: number } {
+    if (
+        typeof metrics.currentPeriodStartMs === 'number' &&
+        typeof metrics.currentPeriodEndMs === 'number'
+    ) {
+        return metrics as T & {
+            currentPeriodStartMs: number;
+            currentPeriodEndMs: number;
+        };
+    }
+
+    return {
+        ...metrics,
+        ...getDefaultSubscriptionPeriod(defaultPeriodLength, now),
     };
 }
 

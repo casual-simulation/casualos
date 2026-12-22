@@ -37,9 +37,10 @@ import type {
     SubscriptionFilter,
 } from '@casual-simulation/aux-records';
 import {
-    getDefaultSubscriptionPeriod,
+    getConfiguredSubscriptionPeriod,
     isActiveSubscription,
     numericPeriodBounds,
+    withUsagePeriod,
 } from '@casual-simulation/aux-records';
 import type { PrismaClient, Prisma } from './generated';
 import { convertToMillis } from './Utils';
@@ -163,7 +164,9 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiOpenAIRealtimeMetrics(
         filter: SubscriptionFilter
     ): Promise<AIOpenAIRealtimeSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiOpenAIRealtimeMetricsWhereInput = {
             ...createdAtPeriod(metrics),
@@ -208,7 +211,9 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiSloydMetrics(
         filter: SubscriptionFilter
     ): Promise<AISloydSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiSloydMetricsWhereInput = {
             ...createdAtPeriod(metrics),
@@ -366,7 +371,9 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiImageMetrics(
         filter: SubscriptionFilter
     ): Promise<AIImageSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiImageMetricsWhereInput = {
             ...createdAtPeriod(metrics),
@@ -411,7 +418,9 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiSkyboxMetrics(
         filter: SubscriptionFilter
     ): Promise<AISkyboxSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiSkyboxMetricsWhereInput = {
             ...createdAtPeriod(metrics),
@@ -468,7 +477,9 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiChatMetrics(
         filter: SubscriptionFilter
     ): Promise<AIChatSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiChatMetricsWhereInput = {
             ...createdAtPeriod(metrics),
@@ -772,7 +783,20 @@ export class PrismaMetricsStore implements MetricsStore {
     @traced(TRACE_NAME)
     private async _getDefaultSubscriptionPeriod() {
         const config = await this._config.getSubscriptionConfiguration();
-        return getDefaultSubscriptionPeriod(
+        return getConfiguredSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
+    }
+
+    private async _withUsagePeriod<
+        T extends {
+            currentPeriodStartMs: number | null;
+            currentPeriodEndMs: number | null;
+        }
+    >(metrics: T) {
+        const config = await this._config.getSubscriptionConfiguration();
+        return withUsagePeriod(
+            metrics,
             config?.defaultFeatures?.defaultPeriodLength
         );
     }

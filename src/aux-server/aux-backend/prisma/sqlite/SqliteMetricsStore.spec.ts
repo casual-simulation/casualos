@@ -106,6 +106,17 @@ describe('SqliteMetricsStore', () => {
         expect(typeof where.createdAt.lt).toBe('number');
     });
 
+    it('leaves record metrics unbounded when no default period is configured', async () => {
+        const { metrics } = store({ user: user() });
+
+        const result = await metrics.getSubscriptionRecordMetrics({
+            ownerId: userId,
+        });
+
+        expect(result.currentPeriodStartMs).toBeNull();
+        expect(result.currentPeriodEndMs).toBeNull();
+    });
+
     it('uses the stored period for an active subscription', async () => {
         const { aggregate, metrics } = store({
             user: user({
