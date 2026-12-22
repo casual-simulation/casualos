@@ -16,7 +16,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import { getSchemaMetadata } from '@casual-simulation/aux-common';
+import type { ServerConfig } from './ServerConfig';
 import { getServerConfigSchema } from './ServerConfig';
+import { createBuiltInToolRegistry } from './ai-tools';
 import { getPublicKeyV1, keypair } from '@casual-simulation/crypto';
 
 describe('serverConfigSchema', () => {
@@ -2514,11 +2516,89 @@ describe('serverConfigSchema', () => {
             if (result.success === false) {
                 return;
             }
-            expect(
-                result.data.bedrock.unsupportedInferenceParameters
-            ).toEqual({
+            expect(result.data.bedrock.unsupportedInferenceParameters).toEqual({
                 'us.amazon.ergo-1.0': ['temperature', 'topP'],
             });
+        });
+
+        it('should keep chat tools disabled when they are omitted', () => {
+            const result = serverConfigSchema.safeParse({
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'us.anthropic.claude-sonnet-4-6',
+                        allowedModels: ['us.anthropic.claude-sonnet-4-6'],
+                        allowedSubscriptionTiers: true,
+                    },
+                },
+            });
+
+            expect(result.success).toBe(true);
+            if (result.success === false) {
+                return;
+            }
+            expect(result.data.ai.chat.tools).toBeUndefined();
+        });
+
+        it('should parse enabled chat tools and reject an unknown search provider', () => {
+            const enabled = serverConfigSchema.safeParse({
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'us.anthropic.claude-sonnet-4-6',
+                        allowedModels: ['us.anthropic.claude-sonnet-4-6'],
+                        allowedSubscriptionTiers: true,
+                        tools: {
+                            enabled: true,
+                            builtIn: {
+                                webSearch: {
+                                    provider: 'tavily',
+                                    apiKey: 'tvly-test',
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+
+            expect(enabled.success).toBe(true);
+            if (enabled.success === false) {
+                return;
+            }
+            expect(enabled.data.ai.chat.tools).toMatchObject({
+                enabled: true,
+                maxRounds: 5,
+                builtIn: {
+                    weather: true,
+                    time: true,
+                    fetchUrl: true,
+                    webSearch: {
+                        provider: 'tavily',
+                        apiKey: 'tvly-test',
+                    },
+                },
+            });
+
+            const unknown = serverConfigSchema.safeParse({
+                ai: {
+                    chat: {
+                        provider: 'bedrock',
+                        defaultModel: 'us.anthropic.claude-sonnet-4-6',
+                        allowedModels: ['us.anthropic.claude-sonnet-4-6'],
+                        allowedSubscriptionTiers: true,
+                        tools: {
+                            enabled: true,
+                            builtIn: {
+                                webSearch: {
+                                    provider: 'bing',
+                                    apiKey: 'secret',
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+            expect(unknown.success).toBe(false);
         });
 
         it('should reject a session token without credentials', () => {
@@ -2531,6 +2611,35 @@ describe('serverConfigSchema', () => {
 
             expect(result.success).toBe(false);
         });
+    });
+
+    it('should accept parsed chat tools in the tool registry', () => {
+        const result = serverConfigSchema.safeParse({
+            ai: {
+                chat: {
+                    provider: 'bedrock',
+                    defaultModel: 'us.anthropic.claude-sonnet-4-6',
+                    allowedModels: ['us.anthropic.claude-sonnet-4-6'],
+                    allowedSubscriptionTiers: true,
+                    tools: { enabled: true },
+                },
+            },
+        });
+        expect(result.success).toBe(true);
+        if (result.success === false || !result.data.ai?.chat?.tools) {
+            return;
+        }
+        const tools: NonNullable<
+            NonNullable<ServerConfig['ai']>['chat']
+        >['tools'] = result.data.ai.chat.tools;
+        if (!tools) {
+            return;
+        }
+        expect(
+            createBuiltInToolRegistry(tools)
+                .list()
+                .map((tool) => tool.name)
+        ).toEqual(['get_current_time', 'get_weather', 'fetch_url']);
     });
 
     it('should be able to generate schema metadata', () => {

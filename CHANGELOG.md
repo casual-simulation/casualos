@@ -6,6 +6,61 @@
 
 ### :rocket: Features
 
+-   Added server-side tool calling for `ai.chat()` and `ai.stream.chat()`.
+
+    -   When `ai.chat.tools.enabled` is true, a model can ask the server to run built-in tools and then continue the conversation with the results. The server runs every tool requested in one response in parallel, then calls the model again, up to `maxRounds` (default 5).
+    -   Built-in tools:
+        -   `get_current_time` — current time in an IANA timezone (default UTC).
+        -   `get_weather` — current conditions and a short forecast from [Open-Meteo](https://open-meteo.com/) (no API key), by place name or latitude and longitude.
+        -   `web_search` — Brave Search or Tavily. The tool is not offered unless `webSearch.provider` and `webSearch.apiKey` are set.
+        -   `fetch_url` — GET only. Returns readable text. Refuses private, loopback, link-local, and metadata addresses, including after DNS resolution and redirects. Only `http` and `https` are allowed, and the number of redirects is capped.
+    -   Tools are off unless `ai.chat.tools.enabled` is true. A script opts in per request with `tools: true` or a list of names, and can only use tools the server has enabled. Omitting `tools` leaves the request without tools.
+    -   Every model round is counted in AI chat metrics and toward subscription token limits.
+    -   AWS Bedrock uses Converse `toolConfig`, `toolUse`, and `toolResult` for both Converse and ConverseStream, including streamed tool-use input. Models that reject tool use are remembered for the process and later requests fall back to plain chat, the same way unsupported inference parameters are remembered.
+    -   OpenAI, Anthropic, and Google do not offer tools yet. Requests that ask for tools on those providers still complete as plain chat.
+    -   Configure it with `SERVER_CONFIG`:
+
+        ```json
+        {
+            "ai": {
+                "chat": {
+                    "provider": "bedrock",
+                    "defaultModel": "us.anthropic.claude-sonnet-4-6",
+                    "allowedModels": ["us.anthropic.claude-sonnet-4-6"],
+                    "allowedSubscriptionTiers": true,
+                    "tools": {
+                        "enabled": true,
+                        "maxRounds": 5,
+                        "builtIn": {
+                            "weather": true,
+                            "time": true,
+                            "fetchUrl": true,
+                            "webSearch": {
+                                "provider": "brave",
+                                "apiKey": "your-brave-api-key"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ```
+
+    -   From a script:
+
+        ```javascript
+        const weather = await ai.chat('What is the weather in Paris?', {
+            tools: ['get_weather'],
+        });
+
+        const stream = await ai.stream.chat('What time is it in Tokyo?', {
+            tools: true,
+        });
+        for await (let part of stream) {
+            console.log(part);
+        }
+        ```
+
 -   Added support for [AWS Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html) chat models to `ai.chat()` and `ai.stream.chat()`.
 
     -   Uses the Bedrock Runtime Converse and ConverseStream APIs, so one integration works across Bedrock model families that support Converse (for example Claude, Nova, Llama, and Mistral).

@@ -271,6 +271,23 @@ Object {
             "optional": true,
             "type": "number",
           },
+          "tools": Object {
+            "nullable": true,
+            "optional": true,
+            "options": Array [
+              Object {
+                "type": "boolean",
+              },
+              Object {
+                "maxLength": 16,
+                "schema": Object {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+            ],
+            "type": "union",
+          },
           "topP": Object {
             "nullable": true,
             "optional": true,
@@ -415,6 +432,23 @@ Object {
             "nullable": true,
             "optional": true,
             "type": "number",
+          },
+          "tools": Object {
+            "nullable": true,
+            "optional": true,
+            "options": Array [
+              Object {
+                "type": "boolean",
+              },
+              Object {
+                "maxLength": 16,
+                "schema": Object {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+            ],
+            "type": "union",
           },
           "topP": Object {
             "nullable": true,
@@ -13587,6 +13621,23 @@ Object {
             "optional": true,
             "type": "number",
           },
+          "tools": Object {
+            "nullable": true,
+            "optional": true,
+            "options": Array [
+              Object {
+                "type": "boolean",
+              },
+              Object {
+                "maxLength": 16,
+                "schema": Object {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+            ],
+            "type": "union",
+          },
           "topP": Object {
             "nullable": true,
             "optional": true,
@@ -13731,6 +13782,23 @@ Object {
             "nullable": true,
             "optional": true,
             "type": "number",
+          },
+          "tools": Object {
+            "nullable": true,
+            "optional": true,
+            "options": Array [
+              Object {
+                "type": "boolean",
+              },
+              Object {
+                "maxLength": 16,
+                "schema": Object {
+                  "type": "string",
+                },
+                "type": "array",
+              },
+            ],
+            "type": "union",
           },
           "topP": Object {
             "nullable": true,
