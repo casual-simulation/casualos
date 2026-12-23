@@ -168,6 +168,7 @@
 
 ### :bug: Bug Fixes
 
+-   Fixed link previews for YouTube Music links (`music.youtube.com`) always showing "Your browser is deprecated" instead of the song or playlist details.
 -   Fixed an issue where the inst records client would send a separate `repo/add_updates` message for every unacknowledged update when reconnecting to (or resending updates to) the server. A client that had built up a lot of updates while offline could overwhelm and crash the server when it reconnected. The client now batches all pending updates for a branch into a single `repo/add_updates` message. For branches that use the yjs `updates` protocol, the pending updates are also merged into a single yjs update on the client before they are sent.
 -   Fixed an issue where the inst records client would try to send updates over a disconnected socket instead of holding them until it reconnects. The check that skips sending while disconnected compared the branch name against the full record/inst/branch key, so it never matched.
 -   Fixed websocket connections ignoring the `server.proxy.trust` setting. The client IP address of a websocket connection (used for rate limiting and logging) was always the address of the closest proxy, so all clients behind a load balancer or ingress shared one rate limit. Websocket connections now get their client IP address the same way HTTP requests do, by following the `X-Forwarded-For` header through trusted proxies.

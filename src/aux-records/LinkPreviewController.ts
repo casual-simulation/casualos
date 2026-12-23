@@ -32,10 +32,13 @@ const USER_AGENT = 'CasualOS-LinkPreview/1.0 (+https://casualos.com)';
 
 const YOUTUBE_OEMBED_URL = 'https://www.youtube.com/oembed';
 
+const YOUTUBE_MUSIC_HOSTNAME = 'music.youtube.com';
+
 const YOUTUBE_HOSTNAMES = new Set([
     'youtube.com',
     'www.youtube.com',
     'm.youtube.com',
+    YOUTUBE_MUSIC_HOSTNAME,
     'youtube-nocookie.com',
     'www.youtube-nocookie.com',
     'youtu.be',
@@ -68,6 +71,20 @@ export type YouTubeOEmbedResponse = z.infer<typeof YOUTUBE_OEMBED_SCHEMA>;
  */
 export function isYouTubeHostname(hostname: string): boolean {
     return YOUTUBE_HOSTNAMES.has(hostname.toLowerCase());
+}
+
+/**
+ * Gets the URL that should be sent to YouTube's oEmbed endpoint for the given URL.
+ * YouTube Music shares its video and playlist IDs (and paths) with YouTube,
+ * so its links are converted to the equivalent www.youtube.com link.
+ * @param url The normalized YouTube URL.
+ */
+export function getYouTubeOEmbedTargetUrl(url: string): string {
+    const target = new URL(url);
+    if (target.hostname !== YOUTUBE_MUSIC_HOSTNAME) {
+        return url;
+    }
+    return `https://www.youtube.com${target.pathname}${target.search}`;
 }
 
 export interface LinkPreviewControllerOptions {
@@ -275,7 +292,7 @@ export class LinkPreviewController {
     ): Promise<PreviewDataResult> {
         const response = await axios.get(YOUTUBE_OEMBED_URL, {
             params: {
-                url: normalizedUrl,
+                url: getYouTubeOEmbedTargetUrl(normalizedUrl),
                 format: 'json',
             },
             headers: {

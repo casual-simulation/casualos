@@ -439,6 +439,39 @@ describe('LinkPreviewController', () => {
                 );
             });
 
+            it.each([
+                ['watch?v=abc123', 'watch?v=abc123'],
+                ['playlist?list=PL123', 'playlist?list=PL123'],
+                ['watch?v=abc123&si=xyz', 'watch?si=xyz&v=abc123'],
+            ])(
+                'should use the equivalent youtube.com URL for music.youtube.com/%s',
+                async (path, normalizedPath) => {
+                    mockOEmbedResponse({
+                        title: 'My Song',
+                        provider_name: 'YouTube',
+                    });
+
+                    const result = await subject.getLinkPreview({
+                        url: `https://music.youtube.com/${path}`,
+                    });
+
+                    expect(result).toMatchObject({
+                        success: true,
+                        title: 'My Song',
+                        canonicalUrl: `https://music.youtube.com/${normalizedPath}`,
+                    });
+                    expect(mockAxios.__getLastGet()).toEqual([
+                        'https://www.youtube.com/oembed',
+                        expect.objectContaining({
+                            params: {
+                                url: `https://www.youtube.com/${normalizedPath}`,
+                                format: 'json',
+                            },
+                        }),
+                    ]);
+                }
+            );
+
             it('should return unacceptable_url if the oEmbed request returns a non-200 status', async () => {
                 mockOEmbedResponse({ error: 'Unauthorized' }, { status: 401 });
 
@@ -556,6 +589,7 @@ describe('LinkPreviewController', () => {
             ['youtube.com', true],
             ['www.youtube.com', true],
             ['m.youtube.com', true],
+            ['music.youtube.com', true],
             ['youtube-nocookie.com', true],
             ['www.youtube-nocookie.com', true],
             ['youtu.be', true],
