@@ -444,7 +444,7 @@ describe('LinkPreviewController', () => {
                 ['playlist?list=PL123', 'playlist?list=PL123'],
                 ['watch?v=abc123&si=xyz', 'watch?si=xyz&v=abc123'],
             ])(
-                'should use the equivalent youtube.com URL for music.youtube.com/%s',
+                'should use the oEmbed endpoint for music.youtube.com/%s',
                 async (path, normalizedPath) => {
                     mockOEmbedResponse({
                         title: 'My Song',
@@ -464,7 +464,7 @@ describe('LinkPreviewController', () => {
                         'https://www.youtube.com/oembed',
                         expect.objectContaining({
                             params: {
-                                url: `https://www.youtube.com/${normalizedPath}`,
+                                url: `https://music.youtube.com/${normalizedPath}`,
                                 format: 'json',
                             },
                         }),
