@@ -36,12 +36,27 @@ import type {
     RecordSubscriptionMetrics,
     SubscriptionFilter,
 } from '@casual-simulation/aux-records';
+import {
+    getConfiguredSubscriptionPeriod,
+    numericPeriodBounds,
+    withUsagePeriod,
+} from '@casual-simulation/aux-records';
 import type { Collection, FilterQuery, Db } from 'mongodb';
 import type { DataRecord } from './MongoDBDataRecordsStore';
 import type { MongoFileRecord } from './MongoDBFileRecordsStore';
 import type { MongoDBAuthUser, MongoDBStudio } from './MongoDBAuthStore';
 import type { EventRecord } from './MongoDBEventRecordsStore';
-import { DateTime } from 'luxon';
+
+function createdAtPeriod(metrics: {
+    currentPeriodStartMs: number | null;
+    currentPeriodEndMs: number | null;
+}): { createdAtMs?: { $gte: number; $lt: number } } {
+    const period = numericPeriodBounds(
+        metrics.currentPeriodStartMs,
+        metrics.currentPeriodEndMs
+    );
+    return period ? { createdAtMs: { $gte: period.gte, $lt: period.lt } } : {};
+}
 
 export const CHAT_METRICS_COLLECTION = 'chatMetrics';
 export const IMAGE_METRICS_COLLECTION = 'imageMetrics';
@@ -134,12 +149,11 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiImageMetrics(
         filter: SubscriptionFilter
     ): Promise<AIImageSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AIImageMetrics> = {
-            createdAtMs: {
-                $gte: metrics.currentPeriodStartMs,
-                $lt: metrics.currentPeriodEndMs,
-            },
+            ...createdAtPeriod(metrics),
         };
         if (filter.ownerId) {
             match.userId = filter.ownerId;
@@ -178,12 +192,11 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiSkyboxMetrics(
         filter: SubscriptionFilter
     ): Promise<AISkyboxSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AISkyboxMetrics> = {
-            createdAtMs: {
-                $gte: metrics.currentPeriodStartMs,
-                $lt: metrics.currentPeriodEndMs,
-            },
+            ...createdAtPeriod(metrics),
         };
         if (filter.ownerId) {
             match.userId = filter.ownerId;
@@ -231,12 +244,11 @@ export class MongoDBMetricsStore implements MetricsStore {
     async getSubscriptionAiChatMetrics(
         filter: SubscriptionFilter
     ): Promise<AIChatSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
         const match: FilterQuery<AIChatMetrics> = {
-            createdAtMs: {
-                $gte: metrics.currentPeriodStartMs,
-                $lt: metrics.currentPeriodEndMs,
-            },
+            ...createdAtPeriod(metrics),
         };
         if (filter.ownerId) {
             match.userId = filter.ownerId;
@@ -446,23 +458,22 @@ export class MongoDBMetricsStore implements MetricsStore {
 
     private async _getDefaultSubscriptionPeriod() {
         const config = await this._config.getSubscriptionConfiguration();
-        let currentPeriodStartMs: number = null;
-        let currentPeriodEndMs: number = null;
+        return getConfiguredSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
+    }
 
-        if (config?.defaultFeatures?.defaultPeriodLength) {
-            const now = DateTime.utc();
-            const periodStart = now.minus(
-                config.defaultFeatures.defaultPeriodLength
-            );
-
-            currentPeriodStartMs = periodStart.toMillis();
-            currentPeriodEndMs = now.toMillis();
+    private async _withUsagePeriod<
+        T extends {
+            currentPeriodStartMs: number | null;
+            currentPeriodEndMs: number | null;
         }
-
-        return {
-            currentPeriodStartMs,
-            currentPeriodEndMs,
-        };
+    >(metrics: T) {
+        const config = await this._config.getSubscriptionConfiguration();
+        return withUsagePeriod(
+            metrics,
+            config?.defaultFeatures?.defaultPeriodLength
+        );
     }
 
     private async _listRecords(recordName: string) {

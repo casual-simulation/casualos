@@ -125,8 +125,9 @@ export interface AIChatInterfaceResponse {
      * The provider-native response payloads keyed by provider name.
      *
      * For example, OpenAI responses are placed in the `openai` property,
-     * Anthropic responses are placed in `anthropic`, and custom providers
-     * use their configured provider name.
+     * Anthropic responses are placed in `anthropic`, Google responses are
+     * placed in `google`, AWS Bedrock responses are placed in `bedrock`,
+     * and custom providers use their configured provider name.
      */
     [provider: string]: unknown;
 }
@@ -156,8 +157,9 @@ export interface AIChatInterfaceStreamResponse {
      * The provider-native response payloads keyed by provider name.
      *
      * For example, OpenAI responses are placed in the `openai` property,
-     * Anthropic responses are placed in `anthropic`, and custom providers
-     * use their configured provider name.
+     * Anthropic responses are placed in `anthropic`, Google responses are
+     * placed in `google`, AWS Bedrock responses are placed in `bedrock`,
+     * and custom providers use their configured provider name.
      */
     [provider: string]: unknown;
 }
@@ -192,8 +194,9 @@ export interface AIChatStreamMessage {
      * The provider-native response payloads keyed by provider name.
      *
      * For example, OpenAI responses are placed in the `openai` property,
-     * Anthropic responses are placed in `anthropic`, and custom providers
-     * use their configured provider name.
+     * Anthropic responses are placed in `anthropic`, Google responses are
+     * placed in `google`, AWS Bedrock responses are placed in `bedrock`,
+     * and custom providers use their configured provider name.
      */
     [provider: string]: unknown;
 }
@@ -255,8 +258,9 @@ export interface AIChatMessage {
      * The provider-native response payloads keyed by provider name.
      *
      * For example, OpenAI responses are placed in the `openai` property,
-     * Anthropic responses are placed in `anthropic`, and custom providers
-     * use their configured provider name.
+     * Anthropic responses are placed in `anthropic`, Google responses are
+     * placed in `google`, AWS Bedrock responses are placed in `bedrock`,
+     * and custom providers use their configured provider name.
      */
     [provider: string]: unknown;
 }

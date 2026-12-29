@@ -58,6 +58,8 @@ export type {
     AICreateOpenAIRealtimeSessionTokenFailure,
 } from './AIController';
 export * from './AIChatInterface';
+export * from './AIChatModels';
+export * from './SubscriptionPeriod';
 export * from './OpenAIChatInterface';
 export * from './AIGenerateSkyboxInterface';
 export * from './BlockadeLabsGenerateSkyboxInterface';
@@ -67,6 +69,7 @@ export * from './OpenAIImageInterface';
 export * from './StabilityAIImageInterface';
 export * from './GoogleAIChatInterface';
 export * from './AnthropicAIChatInterface';
+export * from './BedrockAIChatInterface';
 export * from './AIOpenAIRealtimeInterface';
 
 export * from './ConfigurationStore';

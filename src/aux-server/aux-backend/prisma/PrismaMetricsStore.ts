@@ -36,14 +36,36 @@ import type {
     StripeAccountStatus,
     SubscriptionFilter,
 } from '@casual-simulation/aux-records';
-import { isActiveSubscription } from '@casual-simulation/aux-records';
+import {
+    getConfiguredSubscriptionPeriod,
+    isActiveSubscription,
+    numericPeriodBounds,
+    withUsagePeriod,
+} from '@casual-simulation/aux-records';
 import type { PrismaClient, Prisma } from './generated';
 import { convertToMillis } from './Utils';
 import { v4 as uuid } from 'uuid';
-import { DateTime } from 'luxon';
 import { traced } from '@casual-simulation/aux-records/tracing/TracingDecorators';
 
 const TRACE_NAME = 'PrismaMetricsStore';
+
+function createdAtPeriod(metrics: {
+    currentPeriodStartMs: number | null;
+    currentPeriodEndMs: number | null;
+}): { createdAt?: { gte: Date; lt: Date } } {
+    const period = numericPeriodBounds(
+        metrics.currentPeriodStartMs,
+        metrics.currentPeriodEndMs
+    );
+    return period
+        ? {
+              createdAt: {
+                  gte: new Date(period.gte),
+                  lt: new Date(period.lt),
+              },
+          }
+        : {};
+}
 
 export class PrismaMetricsStore implements MetricsStore {
     private _client: PrismaClient;
@@ -142,13 +164,12 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiOpenAIRealtimeMetrics(
         filter: SubscriptionFilter
     ): Promise<AIOpenAIRealtimeSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiOpenAIRealtimeMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -190,13 +211,12 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiSloydMetrics(
         filter: SubscriptionFilter
     ): Promise<AISloydSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiSloydMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -351,13 +371,12 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiImageMetrics(
         filter: SubscriptionFilter
     ): Promise<AIImageSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiImageMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -399,13 +418,12 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiSkyboxMetrics(
         filter: SubscriptionFilter
     ): Promise<AISkyboxSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiSkyboxMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -459,13 +477,12 @@ export class PrismaMetricsStore implements MetricsStore {
     async getSubscriptionAiChatMetrics(
         filter: SubscriptionFilter
     ): Promise<AIChatSubscriptionMetrics> {
-        const metrics = await this.getSubscriptionRecordMetrics(filter);
+        const metrics = await this._withUsagePeriod(
+            await this.getSubscriptionRecordMetrics(filter)
+        );
 
         const where: Prisma.AiChatMetricsWhereInput = {
-            createdAt: {
-                lt: new Date(metrics.currentPeriodEndMs),
-                gte: new Date(metrics.currentPeriodStartMs),
-            },
+            ...createdAtPeriod(metrics),
         };
 
         if (filter.ownerId) {
@@ -766,23 +783,22 @@ export class PrismaMetricsStore implements MetricsStore {
     @traced(TRACE_NAME)
     private async _getDefaultSubscriptionPeriod() {
         const config = await this._config.getSubscriptionConfiguration();
-        let currentPeriodStartMs: number = null;
-        let currentPeriodEndMs: number = null;
+        return getConfiguredSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
+    }
 
-        if (config?.defaultFeatures?.defaultPeriodLength) {
-            const now = DateTime.utc();
-            const periodStart = now.minus(
-                config.defaultFeatures.defaultPeriodLength
-            );
-
-            currentPeriodStartMs = periodStart.toMillis();
-            currentPeriodEndMs = now.toMillis();
+    private async _withUsagePeriod<
+        T extends {
+            currentPeriodStartMs: number | null;
+            currentPeriodEndMs: number | null;
         }
-
-        return {
-            currentPeriodStartMs,
-            currentPeriodEndMs,
-        };
+    >(metrics: T) {
+        const config = await this._config.getSubscriptionConfiguration();
+        return withUsagePeriod(
+            metrics,
+            config?.defaultFeatures?.defaultPeriodLength
+        );
     }
 
     findSubscriptionInfoByRecordName(recordName: string) {

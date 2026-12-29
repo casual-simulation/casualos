@@ -18,6 +18,10 @@
 import type { StudioEmailServerConfig } from './StudioEmailServerConfig';
 import { cloneDeep, orderBy, sortBy } from 'es-toolkit/compat';
 import { type RegexRule } from './Utils';
+import {
+    getConfiguredSubscriptionPeriod,
+    withUsagePeriod,
+} from './SubscriptionPeriod';
 import type {
     AddressType,
     AuthInvoice,
@@ -160,7 +164,6 @@ import {
     type ConfigurationStore,
 } from './ConfigurationStore';
 import type { SubscriptionConfiguration } from './SubscriptionConfiguration';
-import { DateTime } from 'luxon';
 import type {
     AddUpdatesResult,
     BranchRecord,
@@ -3478,7 +3481,7 @@ export class MemoryStore
     async getSubscriptionAiChatMetrics(
         filter: SubscriptionFilter
     ): Promise<AIChatSubscriptionMetrics> {
-        const info = await this._getSubscriptionMetrics(filter);
+        const info = await this._getAiUsageMetrics(filter);
         const metrics = filter.ownerId
             ? this._aiChatMetrics.filter(
                   (m) =>
@@ -3592,7 +3595,7 @@ export class MemoryStore
     async getSubscriptionAiSloydMetrics(
         filter: SubscriptionFilter
     ): Promise<AISloydSubscriptionMetrics> {
-        const info = await this._getSubscriptionMetrics(filter);
+        const info = await this._getAiUsageMetrics(filter);
         const metrics = filter.ownerId
             ? this._aiSloydMetrics.filter(
                   (m) =>
@@ -3647,7 +3650,7 @@ export class MemoryStore
     async getSubscriptionAiOpenAIRealtimeMetrics(
         filter: SubscriptionFilter
     ): Promise<AIOpenAIRealtimeSubscriptionMetrics> {
-        const info = await this._getSubscriptionMetrics(filter);
+        const info = await this._getAiUsageMetrics(filter);
         const metrics = filter.ownerId
             ? this._aiRealtimeMetrics.filter(
                   (m) =>
@@ -3684,7 +3687,7 @@ export class MemoryStore
     async getSubscriptionAiImageMetrics(
         filter: SubscriptionFilter
     ): Promise<AIImageSubscriptionMetrics> {
-        const info = await this._getSubscriptionMetrics(filter);
+        const info = await this._getAiUsageMetrics(filter);
         const metrics = filter.ownerId
             ? this._aiImageMetrics.filter(
                   (m) =>
@@ -3719,7 +3722,7 @@ export class MemoryStore
     async getSubscriptionAiSkyboxMetrics(
         filter: SubscriptionFilter
     ): Promise<AISkyboxSubscriptionMetrics> {
-        const info = await this._getSubscriptionMetrics(filter);
+        const info = await this._getAiUsageMetrics(filter);
         const metrics = filter.ownerId
             ? this._aiSkyboxMetrics.filter(
                   (m) =>
@@ -3763,29 +3766,28 @@ export class MemoryStore
         };
     }
 
+    private async _getAiUsageMetrics(filter: SubscriptionFilter) {
+        const metrics = await this._getSubscriptionMetrics(filter);
+        const config = await this.getSubscriptionConfiguration();
+        return withUsagePeriod(
+            metrics,
+            config?.defaultFeatures?.defaultPeriodLength
+        );
+    }
+
     private async _getSubscriptionMetrics(filter: SubscriptionFilter) {
         const config = await this.getSubscriptionConfiguration();
-
-        let currentPeriodStart: number = null;
-        let currentPeriodEnd: number = null;
-
-        if (config?.defaultFeatures?.defaultPeriodLength) {
-            const now = DateTime.utc();
-            const periodStart = now.minus(
-                config.defaultFeatures.defaultPeriodLength
-            );
-
-            currentPeriodStart = periodStart.toMillis();
-            currentPeriodEnd = now.toMillis();
-        }
+        const period = getConfiguredSubscriptionPeriod(
+            config?.defaultFeatures?.defaultPeriodLength
+        );
 
         let metrics: SubscriptionMetrics = {
             ownerId: filter.ownerId,
             studioId: filter.studioId,
             subscriptionId: null,
             subscriptionStatus: null,
-            currentPeriodStartMs: currentPeriodStart,
-            currentPeriodEndMs: currentPeriodEnd,
+            currentPeriodStartMs: period.currentPeriodStartMs,
+            currentPeriodEndMs: period.currentPeriodEndMs,
             subscriptionType: filter.ownerId ? 'user' : 'studio',
             stripeAccountId: null,
             stripeAccountStatus: null,
@@ -3797,8 +3799,13 @@ export class MemoryStore
             if (user) {
                 metrics.subscriptionStatus = user.subscriptionStatus;
                 metrics.subscriptionId = user.subscriptionId;
-                metrics.currentPeriodEndMs = user.subscriptionPeriodEndMs;
-                metrics.currentPeriodStartMs = user.subscriptionPeriodStartMs;
+                // Keep missing period dates missing. A default window that ends
+                // at "now" makes the next feature check treat the subscription
+                // as expired. AI usage queries fill the window separately.
+                metrics.currentPeriodStartMs =
+                    user.subscriptionPeriodStartMs ?? null;
+                metrics.currentPeriodEndMs =
+                    user.subscriptionPeriodEndMs ?? null;
                 metrics.stripeAccountId = user.stripeAccountId;
                 metrics.stripeAccountStatus = user.stripeAccountStatus;
             }
@@ -3808,8 +3815,10 @@ export class MemoryStore
             if (studio) {
                 metrics.subscriptionId = studio.subscriptionId;
                 metrics.subscriptionStatus = studio.subscriptionStatus;
-                metrics.currentPeriodEndMs = studio.subscriptionPeriodEndMs;
-                metrics.currentPeriodStartMs = studio.subscriptionPeriodStartMs;
+                metrics.currentPeriodStartMs =
+                    studio.subscriptionPeriodStartMs ?? null;
+                metrics.currentPeriodEndMs =
+                    studio.subscriptionPeriodEndMs ?? null;
                 metrics.stripeAccountId = studio.stripeAccountId;
                 metrics.stripeAccountStatus = studio.stripeAccountStatus;
             }
