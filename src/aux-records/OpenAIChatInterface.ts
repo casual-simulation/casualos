@@ -16,14 +16,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import { handleAxiosErrors } from './Utils';
-import type {
-    AIChatInterface,
-    AIChatInterfaceRequest,
-    AIChatInterfaceResponse,
-    AIChatInterfaceStreamResponse,
-    AIChatMessage,
-    AIChatMessageRole,
-    AIFunctionCall,
+import {
+    warnIfToolsIgnored,
+    type AIChatInterface,
+    type AIChatInterfaceRequest,
+    type AIChatInterfaceResponse,
+    type AIChatInterfaceStreamResponse,
+    type AIChatMessage,
+    type AIChatMessageRole,
+    type AIFunctionCall,
 } from './AIChatInterface';
 import axios from 'axios';
 import OpenAI from 'openai';
@@ -102,6 +103,11 @@ export class OpenAIChatInterface implements AIChatInterface {
     async chat(
         request: AIChatInterfaceRequest
     ): Promise<AIChatInterfaceResponse> {
+        // TODO(ai-tools): Server-side tool calling is implemented for AWS Bedrock
+        // (see AIChatToolLoop). This provider still ignores request.tools.
+        // Map Chat Completions `tools` and `tool_calls`, including streamed
+        // tool-call deltas, before offering tools to OpenAI models.
+        warnIfToolsIgnored(this._name, request);
         try {
             if (this._options.name) {
                 const span = trace.getActiveSpan();
@@ -218,6 +224,8 @@ export class OpenAIChatInterface implements AIChatInterface {
     async *chatStream(
         request: AIChatInterfaceRequest
     ): AsyncIterable<AIChatInterfaceStreamResponse> {
+        // TODO(ai-tools): Streamed OpenAI tool calls are not mapped yet. See chat().
+        warnIfToolsIgnored(this._name, request);
         if (this._options.name) {
             const span = trace.getActiveSpan();
             if (span) {

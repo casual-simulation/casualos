@@ -35,13 +35,15 @@ import {
 } from '@aws-sdk/client-bedrock-runtime';
 import type { SpanOptions } from '@opentelemetry/api';
 import { SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
-import type {
-    AIChatInterface,
-    AIChatInterfaceRequest,
-    AIChatInterfaceResponse,
-    AIChatInterfaceStreamResponse,
-    AIChatMessage,
-    AIFunctionCall,
+import {
+    listAIToolCalls,
+    type AIChatInterface,
+    type AIChatInterfaceRequest,
+    type AIChatInterfaceResponse,
+    type AIChatInterfaceStreamResponse,
+    type AIChatMessage,
+    type AIChatToolDefinition,
+    type AIFunctionCall,
 } from './AIChatInterface';
 import { traced } from './tracing/TracingDecorators';
 
@@ -172,6 +174,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
         string,
         Set<BedrockInferenceParameter>
     >();
+    private _modelsWithoutToolSupport = new Set<string>();
 
     constructor(options: BedrockAIChatOptions) {
         if (!options.region || options.region.trim().length === 0) {
@@ -193,10 +196,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
                 'Bedrock sessionToken requires accessKeyId and secretAccessKey.'
             );
         }
-        if (
-            apiKey &&
-            (hasAccessKey || hasSecret || options.sessionToken)
-        ) {
+        if (apiKey && (hasAccessKey || hasSecret || options.sessionToken)) {
             console.warn(
                 '[BedrockAIChatInterface] bedrock.apiKey is set, so accessKeyId, secretAccessKey, and sessionToken are not used.'
             );
@@ -222,12 +222,15 @@ export class BedrockAIChatInterface implements AIChatInterface {
         request: AIChatInterfaceRequest
     ): Promise<AIChatInterfaceResponse> {
         const omitted = this.omittedInferenceParameters(request.model);
+        let omitTools = this._modelsWithoutToolSupport.has(request.model);
+        let allowParameterRetry = true;
 
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let _attempt = 0; _attempt < 3; _attempt++) {
             const built = buildConverseInput(
                 request,
                 this._promptCaching && request.enableCaching === true,
-                omitted
+                omitted,
+                omitTools
             );
             if (built.success === false) {
                 return errorResponse(built.error);
@@ -266,14 +269,16 @@ export class BedrockAIChatInterface implements AIChatInterface {
                     ...payloadField(response),
                 };
             } catch (err) {
-                if (
-                    this.noteUnsupportedParameters(
-                        request.model,
-                        unsupportedParametersFromError(err),
-                        omitted,
-                        attempt
-                    )
-                ) {
+                const retry = this.noteRejection(
+                    request.model,
+                    err,
+                    omitted,
+                    allowParameterRetry,
+                    omitTools
+                );
+                allowParameterRetry = retry.allowParameterRetry;
+                omitTools = retry.omitTools;
+                if (retry.retry) {
                     continue;
                 }
 
@@ -285,7 +290,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
             }
         }
 
-        return errorResponse('Bedrock rejected the inference parameters.');
+        return errorResponse('Bedrock rejected the request.');
     }
 
     @traced(TRACE_NAME, SPAN_OPTIONS)
@@ -293,12 +298,15 @@ export class BedrockAIChatInterface implements AIChatInterface {
         request: AIChatInterfaceRequest
     ): AsyncIterable<AIChatInterfaceStreamResponse> {
         const omitted = this.omittedInferenceParameters(request.model);
+        let omitTools = this._modelsWithoutToolSupport.has(request.model);
+        let allowParameterRetry = true;
 
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let _attempt = 0; _attempt < 3; _attempt++) {
             const built = buildConverseInput(
                 request,
                 this._promptCaching && request.enableCaching === true,
-                omitted
+                omitted,
+                omitTools
             );
             if (built.success === false) {
                 yield streamError(built.error);
@@ -311,14 +319,16 @@ export class BedrockAIChatInterface implements AIChatInterface {
                     new ConverseStreamCommand(built.input)
                 )) as ConverseStreamCommandOutput;
             } catch (err) {
-                if (
-                    this.noteUnsupportedParameters(
-                        request.model,
-                        unsupportedParametersFromError(err),
-                        omitted,
-                        attempt
-                    )
-                ) {
+                const retry = this.noteRejection(
+                    request.model,
+                    err,
+                    omitted,
+                    allowParameterRetry,
+                    omitTools
+                );
+                allowParameterRetry = retry.allowParameterRetry;
+                omitTools = retry.omitTools;
+                if (retry.retry) {
                     continue;
                 }
 
@@ -343,75 +353,102 @@ export class BedrockAIChatInterface implements AIChatInterface {
                 for await (const event of response.stream) {
                     const exception = streamExceptionMessage(event);
                     if (exception) {
-                        if (
-                            !yieldedOutput &&
-                            this.noteUnsupportedParameters(
+                        if (!yieldedOutput) {
+                            const rejection = this.noteRejection(
                                 request.model,
-                                unsupportedParametersFromMessage(exception),
+                                exception,
                                 omitted,
-                                attempt
-                            )
-                        ) {
-                            retry = true;
-                            break;
+                                allowParameterRetry,
+                                omitTools
+                            );
+                            allowParameterRetry = rejection.allowParameterRetry;
+                            omitTools = rejection.omitTools;
+                            if (rejection.retry) {
+                                retry = true;
+                                break;
+                            }
                         }
                         yield streamError(exception);
                         return;
                     }
 
-                const toolStart = event.contentBlockStart?.start?.toolUse;
-                if (toolStart) {
-                    const index =
-                        event.contentBlockStart.contentBlockIndex ?? 0;
-                    openTools.set(index, {
-                        id: toolStart.toolUseId ?? '',
-                        name: toolStart.name ?? '',
-                        input: '',
-                    });
-                }
-
-                const delta = event.contentBlockDelta?.delta;
-                if (typeof delta?.text === 'string' && delta.text.length > 0) {
-                    yieldedOutput = true;
-                    yield {
-                        choices: [
-                            {
-                                role: 'assistant',
-                                content: delta.text,
-                                ...payloadField(event),
-                            },
-                        ],
-                        totalTokens: 0,
-                        inputTokens: 0,
-                        outputTokens: 0,
-                        ...payloadField(event),
-                    };
-                } else if (delta?.toolUse?.input) {
-                    const index =
-                        event.contentBlockDelta.contentBlockIndex ?? 0;
-                    const tool = openTools.get(index);
-                    if (tool) {
-                        tool.input += delta.toolUse.input;
+                    const toolStart = event.contentBlockStart?.start?.toolUse;
+                    if (toolStart) {
+                        const index =
+                            event.contentBlockStart.contentBlockIndex ?? 0;
+                        openTools.set(index, {
+                            id: toolStart.toolUseId ?? '',
+                            name: toolStart.name ?? '',
+                            input: '',
+                        });
                     }
-                }
 
-                if (event.contentBlockStop) {
-                    const index = event.contentBlockStop.contentBlockIndex ?? 0;
-                    const tool = openTools.get(index);
-                    if (tool) {
-                        openTools.delete(index);
+                    const delta = event.contentBlockDelta?.delta;
+                    if (
+                        typeof delta?.text === 'string' &&
+                        delta.text.length > 0
+                    ) {
+                        yieldedOutput = true;
+                        yield {
+                            choices: [
+                                {
+                                    role: 'assistant',
+                                    content: delta.text,
+                                    ...payloadField(event),
+                                },
+                            ],
+                            totalTokens: 0,
+                            inputTokens: 0,
+                            outputTokens: 0,
+                            ...payloadField(event),
+                        };
+                    } else if (delta?.toolUse?.input) {
+                        const index =
+                            event.contentBlockDelta.contentBlockIndex ?? 0;
+                        const tool = openTools.get(index);
+                        if (tool) {
+                            tool.input += delta.toolUse.input;
+                        }
+                    }
+
+                    if (event.contentBlockStop) {
+                        const index =
+                            event.contentBlockStop.contentBlockIndex ?? 0;
+                        const tool = openTools.get(index);
+                        if (tool) {
+                            openTools.delete(index);
+                            yieldedOutput = true;
+                            yield {
+                                choices: [
+                                    {
+                                        role: 'assistant',
+                                        content: null,
+                                        functionCall: {
+                                            id: tool.id,
+                                            name: tool.name,
+                                            arguments: parseToolArguments(
+                                                tool.input
+                                            ),
+                                        },
+                                        ...payloadField(event),
+                                    },
+                                ],
+                                totalTokens: 0,
+                                inputTokens: 0,
+                                outputTokens: 0,
+                                ...payloadField(event),
+                            };
+                        }
+                    }
+
+                    if (event.messageStop?.stopReason) {
                         yieldedOutput = true;
                         yield {
                             choices: [
                                 {
                                     role: 'assistant',
                                     content: null,
-                                    functionCall: {
-                                        name: tool.name,
-                                        arguments: parseToolArguments(
-                                            tool.input
-                                        ),
-                                    },
+                                    finishReason: event.messageStop.stopReason,
                                     ...payloadField(event),
                                 },
                             ],
@@ -421,52 +458,36 @@ export class BedrockAIChatInterface implements AIChatInterface {
                             ...payloadField(event),
                         };
                     }
-                }
 
-                if (event.messageStop?.stopReason) {
-                    yieldedOutput = true;
-                    yield {
-                        choices: [
-                            {
-                                role: 'assistant',
-                                content: null,
-                                finishReason: event.messageStop.stopReason,
-                                ...payloadField(event),
-                            },
-                        ],
-                        totalTokens: 0,
-                        inputTokens: 0,
-                        outputTokens: 0,
-                        ...payloadField(event),
-                    };
+                    if (event.metadata?.usage) {
+                        const usage = tokenUsage(event.metadata.usage);
+                        console.log(
+                            `[BedrockAIChatInterface] [${request.userId}] [chatStream]: Total tokens: ${usage.totalTokens}`
+                        );
+                        yieldedOutput = true;
+                        yield {
+                            choices: [],
+                            totalTokens: usage.totalTokens,
+                            inputTokens: usage.inputTokens,
+                            outputTokens: usage.outputTokens,
+                            ...payloadField(event),
+                        };
+                    }
                 }
-
-                if (event.metadata?.usage) {
-                    const usage = tokenUsage(event.metadata.usage);
-                    console.log(
-                        `[BedrockAIChatInterface] [${request.userId}] [chatStream]: Total tokens: ${usage.totalTokens}`
-                    );
-                    yieldedOutput = true;
-                    yield {
-                        choices: [],
-                        totalTokens: usage.totalTokens,
-                        inputTokens: usage.inputTokens,
-                        outputTokens: usage.outputTokens,
-                        ...payloadField(event),
-                    };
-                }
-            }
             } catch (err) {
-                if (
-                    !yieldedOutput &&
-                    this.noteUnsupportedParameters(
+                if (!yieldedOutput) {
+                    const rejection = this.noteRejection(
                         request.model,
-                        unsupportedParametersFromError(err),
+                        err,
                         omitted,
-                        attempt
-                    )
-                ) {
-                    continue;
+                        allowParameterRetry,
+                        omitTools
+                    );
+                    allowParameterRetry = rejection.allowParameterRetry;
+                    omitTools = rejection.omitTools;
+                    if (rejection.retry) {
+                        continue;
+                    }
                 }
 
                 const message = readError(err);
@@ -492,14 +513,14 @@ export class BedrockAIChatInterface implements AIChatInterface {
 
     /**
      * Records unsupported parameters and reports whether this attempt should
-     * be retried once without them. A retry happens only on the first attempt
-     * and only for a parameter that was still being sent.
+     * be retried once without them. A retry happens only for a parameter that
+     * was still being sent, and only once per request.
      */
     private noteUnsupportedParameters(
         model: string,
         parameters: readonly BedrockInferenceParameter[],
         omitted: Set<BedrockInferenceParameter>,
-        attempt: number
+        allowRetry: boolean
     ): boolean {
         if (parameters.length === 0) {
             return false;
@@ -515,7 +536,7 @@ export class BedrockAIChatInterface implements AIChatInterface {
         }
 
         const novel = parameters.filter((parameter) => !omitted.has(parameter));
-        if (attempt !== 0 || novel.length === 0) {
+        if (!allowRetry || novel.length === 0) {
             return false;
         }
 
@@ -523,6 +544,72 @@ export class BedrockAIChatInterface implements AIChatInterface {
             omitted.add(parameter);
         }
         return true;
+    }
+
+    /**
+     * Records that a model rejected tool use and reports whether this attempt
+     * should be retried without tools. The rejection is remembered for the
+     * life of this process, the same way unsupported inference parameters are.
+     */
+    private noteUnsupportedTools(
+        model: string,
+        message: string,
+        alreadyOmitted: boolean
+    ): boolean {
+        if (alreadyOmitted || !unsupportedToolsFromMessage(message)) {
+            return false;
+        }
+        if (!this._modelsWithoutToolSupport.has(model)) {
+            this._modelsWithoutToolSupport.add(model);
+            console.warn(
+                `[BedrockAIChatInterface] Model (${model}) does not support tool use. Later requests will omit tools.`
+            );
+        }
+        return true;
+    }
+
+    /**
+     * Applies inference-parameter and tool-use rejections from one failed attempt.
+     */
+    private noteRejection(
+        model: string,
+        errOrMessage: unknown,
+        omitted: Set<BedrockInferenceParameter>,
+        allowParameterRetry: boolean,
+        omitTools: boolean
+    ): { retry: boolean; allowParameterRetry: boolean; omitTools: boolean } {
+        const message =
+            typeof errOrMessage === 'string'
+                ? errOrMessage
+                : errOrMessage instanceof Error
+                ? errOrMessage.message
+                : '';
+        const parameterSource =
+            typeof errOrMessage === 'string'
+                ? unsupportedParametersFromMessage(message)
+                : unsupportedParametersFromError(errOrMessage);
+        const retryParameters = this.noteUnsupportedParameters(
+            model,
+            parameterSource,
+            omitted,
+            allowParameterRetry
+        );
+        const toolMessage =
+            typeof errOrMessage === 'string'
+                ? message
+                : isValidationException(errOrMessage)
+                ? message
+                : '';
+        const retryTools = this.noteUnsupportedTools(
+            model,
+            toolMessage,
+            omitTools
+        );
+        return {
+            retry: retryParameters || retryTools,
+            allowParameterRetry: retryParameters ? false : allowParameterRetry,
+            omitTools: retryTools ? true : omitTools,
+        };
     }
 
     private rememberUnsupportedParameters(
@@ -605,7 +692,8 @@ type BuildResult =
 function buildConverseInput(
     request: AIChatInterfaceRequest,
     usePromptCache: boolean,
-    omitted: ReadonlySet<BedrockInferenceParameter> = new Set()
+    omitted: ReadonlySet<BedrockInferenceParameter> = new Set(),
+    omitTools = false
 ): BuildResult {
     const system: SystemContentBlock[] = [];
     const messages: Message[] = [];
@@ -637,7 +725,8 @@ function buildConverseInput(
                 message,
                 pendingTools,
                 toolNames,
-                () => `tooluse_${toolSequence++}`
+                () => `tooluse_${toolSequence++}`,
+                omitTools
             );
             if (mapped.success === false) {
                 return mapped;
@@ -696,8 +785,11 @@ function buildConverseInput(
         input.requestMetadata = metadata;
     }
 
-    if (toolNames.length > 0) {
-        input.toolConfig = toolConfigFor(toolNames);
+    if (!omitTools) {
+        const toolConfig = toolConfigForRequest(request.tools, toolNames);
+        if (toolConfig) {
+            input.toolConfig = toolConfig;
+        }
     }
 
     return { success: true, input };
@@ -739,7 +831,8 @@ function mapAssistantInput(
     message: AIChatMessage,
     pendingTools: PendingToolUse[],
     toolNames: string[],
-    nextToolId: () => string
+    nextToolId: () => string,
+    omitTools = false
 ):
     | { success: true; blocks: ContentBlock[] }
     | { success: false; error: string } {
@@ -756,26 +849,31 @@ function mapAssistantInput(
         };
     }
 
-    if (message.functionCall) {
-        const name = message.functionCall.name;
-        if (!TOOL_NAME_PATTERN.test(name)) {
-            return {
-                success: false,
-                error: `Function name "${name}" cannot be used with AWS Bedrock. Tool names must be 1-64 characters and contain only letters, numbers, underscores, and hyphens.`,
-            };
+    if (!omitTools) {
+        for (const call of listAIToolCalls(message)) {
+            const name = call.name;
+            if (!TOOL_NAME_PATTERN.test(name)) {
+                return {
+                    success: false,
+                    error: `Function name "${name}" cannot be used with AWS Bedrock. Tool names must be 1-64 characters and contain only letters, numbers, underscores, and hyphens.`,
+                };
+            }
+            const id =
+                call.id && TOOL_NAME_PATTERN.test(call.id)
+                    ? call.id
+                    : nextToolId();
+            pendingTools.push({ name, id });
+            if (!toolNames.includes(name)) {
+                toolNames.push(name);
+            }
+            blocks.push({
+                toolUse: {
+                    toolUseId: id,
+                    name,
+                    input: toolInput(call.arguments),
+                },
+            });
         }
-        const id = nextToolId();
-        pendingTools.push({ name, id });
-        if (!toolNames.includes(name)) {
-            toolNames.push(name);
-        }
-        blocks.push({
-            toolUse: {
-                toolUseId: id,
-                name,
-                input: toolInput(message.functionCall.arguments),
-            },
-        });
     }
 
     return { success: true, blocks };
@@ -788,7 +886,13 @@ function mapFunctionResult(
     | { success: true; blocks: ContentBlock[] }
     | { success: false; error: string } {
     const name = message.author;
-    const index = pendingTools.findIndex((tool) => !name || tool.name === name);
+    const callId = message.functionCall?.id;
+    let index = callId
+        ? pendingTools.findIndex((tool) => tool.id === callId)
+        : -1;
+    if (index < 0) {
+        index = pendingTools.findIndex((tool) => !name || tool.name === name);
+    }
     if (index < 0) {
         return {
             success: false,
@@ -816,7 +920,8 @@ function mapFunctionResult(
                 toolResult: {
                     toolUseId: tool.id,
                     content: content.length > 0 ? content : [{ text: '' }],
-                    status: 'success',
+                    status:
+                        message.toolStatus === 'error' ? 'error' : 'success',
                 },
             },
         ],
@@ -898,10 +1003,7 @@ function inferenceConfigFor(
     omitted: ReadonlySet<BedrockInferenceParameter>
 ): InferenceConfiguration | undefined {
     const config: InferenceConfiguration = {};
-    if (
-        typeof request.maxTokens === 'number' &&
-        !omitted.has('maxTokens')
-    ) {
+    if (typeof request.maxTokens === 'number' && !omitted.has('maxTokens')) {
         config.maxTokens = request.maxTokens;
     }
     if (
@@ -928,17 +1030,57 @@ function requestMetadataForUser(
     return { userId };
 }
 
-function toolConfigFor(names: string[]): ToolConfiguration {
+function toolConfigForRequest(
+    requested: AIChatToolDefinition[] | undefined,
+    historyNames: string[]
+): ToolConfiguration | undefined {
+    const byName = new Map<
+        string,
+        {
+            name: string;
+            description: string;
+            inputSchema: Record<string, unknown>;
+        }
+    >();
+
+    for (const tool of requested ?? []) {
+        if (!TOOL_NAME_PATTERN.test(tool.name)) {
+            continue;
+        }
+        byName.set(tool.name, {
+            name: tool.name,
+            description: tool.description || `Function ${tool.name}`,
+            inputSchema: isJsonObject(tool.inputSchema)
+                ? tool.inputSchema
+                : { type: 'object', additionalProperties: true },
+        });
+    }
+
+    for (const name of historyNames) {
+        if (byName.has(name) || !TOOL_NAME_PATTERN.test(name)) {
+            continue;
+        }
+        byName.set(name, {
+            name,
+            description: `Function ${name}`,
+            inputSchema: {
+                type: 'object',
+                additionalProperties: true,
+            },
+        });
+    }
+
+    if (byName.size === 0) {
+        return undefined;
+    }
+
     return {
-        tools: names.map((name) => ({
+        tools: [...byName.values()].map((tool) => ({
             toolSpec: {
-                name,
-                description: `Function ${name}`,
+                name: tool.name,
+                description: tool.description,
                 inputSchema: {
-                    json: {
-                        type: 'object',
-                        additionalProperties: true,
-                    },
+                    json: asDocument(tool.inputSchema),
                 },
             },
         })),
@@ -1041,24 +1183,26 @@ function mapAssistantMessage(
     payload: unknown
 ): AIChatMessage {
     const texts: string[] = [];
-    let functionCall: AIFunctionCall | undefined;
+    const functionCalls: AIFunctionCall[] = [];
 
     for (const block of content ?? []) {
         if ('text' in block && typeof block.text === 'string') {
             texts.push(block.text);
         }
-        if ('toolUse' in block && block.toolUse && !functionCall) {
-            functionCall = {
+        if ('toolUse' in block && block.toolUse) {
+            functionCalls.push({
+                id: block.toolUse.toolUseId,
                 name: block.toolUse.name ?? '',
                 arguments: isJsonObject(block.toolUse.input)
                     ? block.toolUse.input
                     : block.toolUse.input === undefined
                     ? {}
                     : { input: block.toolUse.input as never },
-            };
+            });
         }
     }
 
+    const functionCall = functionCalls[0];
     const choice: AIChatMessage = {
         role: 'assistant',
         content:
@@ -1068,7 +1212,7 @@ function mapAssistantMessage(
                 ? texts[0]
                 : texts.map((text) => ({ text })),
         ...(stopReason ? { finishReason: stopReason } : {}),
-        ...(functionCall ? { functionCall } : {}),
+        ...(functionCall ? { functionCall, functionCalls } : {}),
         ...(payload !== undefined ? { bedrock: payload } : {}),
     };
     return choice;
@@ -1116,6 +1260,23 @@ function toSerializable(value: unknown): unknown {
     } catch {
         return undefined;
     }
+}
+
+function unsupportedToolsFromMessage(message: string): boolean {
+    const mentionsTools =
+        /\btoolConfig\b/i.test(message) ||
+        /\btool[_\s-]use\b/i.test(message) ||
+        /\btools\b/i.test(message);
+    if (!mentionsTools) {
+        return false;
+    }
+    return (
+        /does(?:\s|n['’]t|\s+not)\s+support/i.test(message) ||
+        /is(?:\s|n['’]t|\s+not)\s+supported/i.test(message) ||
+        /isn['’]t supported/i.test(message) ||
+        /not permitted/i.test(message) ||
+        /extraneous key \[toolConfig\]/i.test(message)
+    );
 }
 
 function unsupportedParametersFromError(

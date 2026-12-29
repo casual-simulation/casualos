@@ -5216,6 +5216,13 @@ export class RecordsServer {
                             .max(4)
                             .optional()
                             .nullable(),
+                        tools: z
+                            .union([
+                                z.boolean(),
+                                z.array(z.string().min(1).max(64)).max(16),
+                            ])
+                            .optional()
+                            .nullable(),
                     })
                 )
                 .handler(
@@ -5287,6 +5294,13 @@ export class RecordsServer {
                         stopWords: z
                             .array(z.string())
                             .max(4)
+                            .optional()
+                            .nullable(),
+                        tools: z
+                            .union([
+                                z.boolean(),
+                                z.array(z.string().min(1).max(64)).max(16),
+                            ])
                             .optional()
                             .nullable(),
                     })

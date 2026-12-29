@@ -95,6 +95,84 @@ export interface AIChatInterfaceRequest {
      * Whether prompt caching should be enabled for providers that support it.
      */
     enableCaching?: boolean;
+
+    /**
+     * Tools the model may call.
+     *
+     * When omitted or empty, the provider should not offer tools.
+     * Providers that do not support tool use ignore this field.
+     */
+    tools?: AIChatToolDefinition[];
+}
+
+/**
+ * A tool definition sent to a model.
+ */
+export interface AIChatToolDefinition {
+    /**
+     * The tool name.
+     */
+    name: string;
+
+    /**
+     * What the tool does.
+     */
+    description: string;
+
+    /**
+     * JSON Schema for the tool arguments.
+     */
+    inputSchema: Record<string, unknown>;
+}
+
+const _providersWarnedAboutTools = new Set<string>();
+
+/**
+ * Warns once per process when a provider is asked for tools it cannot run.
+ *
+ * @param provider The provider name.
+ * @param request The chat request.
+ */
+export function warnIfToolsIgnored(
+    provider: string,
+    request: { tools?: readonly unknown[] }
+): void {
+    if (!request.tools?.length || _providersWarnedAboutTools.has(provider)) {
+        return;
+    }
+    _providersWarnedAboutTools.add(provider);
+    console.warn(
+        `[${provider}] Server-side tool calling is not implemented for this provider, so tools on the request were ignored.`
+    );
+}
+
+/**
+ * Reads the tool calls on a message.
+ *
+ * `functionCalls` is preferred when a message contains more than one call.
+ * `functionCall` is the first call, kept for providers that only store one.
+ *
+ * @param message The message to read.
+ */
+export function listAIToolCalls(
+    message:
+        | {
+              functionCall?: AIFunctionCall;
+              functionCalls?: AIFunctionCall[];
+          }
+        | null
+        | undefined
+): AIFunctionCall[] {
+    if (!message) {
+        return [];
+    }
+    if (message.functionCalls && message.functionCalls.length > 0) {
+        return message.functionCalls;
+    }
+    if (message.functionCall) {
+        return [message.functionCall];
+    }
+    return [];
 }
 
 /**
@@ -191,6 +269,14 @@ export interface AIChatStreamMessage {
     functionCall?: AIFunctionCall;
 
     /**
+     * Every tool call in this message.
+     *
+     * When the model asks for several tools at once, each call is listed here.
+     * {@link functionCall} is the first call.
+     */
+    functionCalls?: AIFunctionCall[];
+
+    /**
      * The provider-native response payloads keyed by provider name.
      *
      * For example, OpenAI responses are placed in the `openai` property,
@@ -253,6 +339,21 @@ export interface AIChatMessage {
      * @hidden
      */
     functionCall?: AIFunctionCall;
+
+    /**
+     * Every tool call in this message.
+     *
+     * When the model asks for several tools at once, each call is listed here.
+     * {@link functionCall} is the first call.
+     */
+    functionCalls?: AIFunctionCall[];
+
+    /**
+     * Whether a function result succeeded.
+     *
+     * Used when {@link role} is `function`. Omitted means the tool succeeded.
+     */
+    toolStatus?: 'success' | 'error';
 
     /**
      * The provider-native response payloads keyed by provider name.
@@ -359,6 +460,11 @@ type ZodAIChatMessageAssertion = HasType<ZodAIChatMessage, AIChatMessage>;
  * Defines an interface that represents an AI function call.
  */
 export interface AIFunctionCall {
+    /**
+     * The provider's id for this call, used to match the tool result.
+     */
+    id?: string;
+
     name: string;
 
     /**

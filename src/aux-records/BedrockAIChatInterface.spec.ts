@@ -445,10 +445,154 @@ describe('BedrockAIChatInterface', () => {
                 content: 'It is sunny.',
                 finishReason: 'tool_use',
                 functionCall: {
+                    id: 'model-tool',
                     name: 'get_weather',
                     arguments: { city: 'Paris' },
                 },
+                functionCalls: [
+                    {
+                        id: 'model-tool',
+                        name: 'get_weather',
+                        arguments: { city: 'Paris' },
+                    },
+                ],
             });
+        });
+
+        it('sends request tool definitions and keeps tool use ids', async () => {
+            sendMock.mockResolvedValueOnce(textResponse('Done'));
+
+            await chatInterface.chat(
+                request({
+                    tools: [
+                        {
+                            name: 'get_weather',
+                            description: 'Current weather for a place.',
+                            inputSchema: {
+                                type: 'object',
+                                properties: {
+                                    place: { type: 'string' },
+                                },
+                                required: ['place'],
+                            },
+                        },
+                    ],
+                    messages: [
+                        { role: 'user', content: 'Weather?' },
+                        {
+                            role: 'assistant',
+                            content: '',
+                            functionCall: {
+                                id: 'call-1',
+                                name: 'get_weather',
+                                arguments: { place: 'Paris' },
+                            },
+                            functionCalls: [
+                                {
+                                    id: 'call-1',
+                                    name: 'get_weather',
+                                    arguments: { place: 'Paris' },
+                                },
+                            ],
+                        },
+                        {
+                            role: 'function',
+                            author: 'get_weather',
+                            content: '{"condition":"sunny"}',
+                            toolStatus: 'success',
+                            functionCall: {
+                                id: 'call-1',
+                                name: 'get_weather',
+                                arguments: {},
+                            },
+                        },
+                    ],
+                })
+            );
+
+            expect(converseInput().toolConfig).toEqual({
+                tools: [
+                    {
+                        toolSpec: {
+                            name: 'get_weather',
+                            description: 'Current weather for a place.',
+                            inputSchema: {
+                                json: {
+                                    type: 'object',
+                                    properties: {
+                                        place: { type: 'string' },
+                                    },
+                                    required: ['place'],
+                                },
+                            },
+                        },
+                    },
+                ],
+            });
+            expect(converseInput().messages[1].content[0].toolUse).toEqual({
+                toolUseId: 'call-1',
+                name: 'get_weather',
+                input: { place: 'Paris' },
+            });
+            expect(
+                converseInput().messages[2].content[0].toolResult.toolUseId
+            ).toBe('call-1');
+        });
+
+        it('retries without tools when the model rejects tool use and then skips them', async () => {
+            const chatInterface = new BedrockAIChatInterface({
+                region: 'us-east-1',
+                client: { send: sendMock } as unknown as BedrockRuntimeClient,
+            });
+            sendMock
+                .mockRejectedValueOnce(
+                    validationError(
+                        "This model doesn't support tool use. Remove toolConfig and try again."
+                    )
+                )
+                .mockResolvedValueOnce(textResponse('Plain'));
+
+            const tools = [
+                {
+                    name: 'get_weather',
+                    description: 'Weather',
+                    inputSchema: { type: 'object' },
+                },
+            ];
+            const result = await chatInterface.chat(
+                request({
+                    model: 'amazon.nova-micro-v1:0',
+                    tools,
+                })
+            );
+
+            expect(result.choices[0].content).toBe('Plain');
+            expect(ConverseCommandMock.mock.calls[0][0].toolConfig).toEqual({
+                tools: [
+                    expect.objectContaining({
+                        toolSpec: expect.objectContaining({
+                            name: 'get_weather',
+                        }),
+                    }),
+                ],
+            });
+            expect(
+                ConverseCommandMock.mock.calls[1][0].toolConfig
+            ).toBeUndefined();
+
+            ConverseCommandMock.mockClear();
+            sendMock.mockClear();
+            sendMock.mockResolvedValueOnce(textResponse('Again'));
+            await chatInterface.chat(
+                request({
+                    model: 'amazon.nova-micro-v1:0',
+                    tools,
+                })
+            );
+            expect(sendMock).toHaveBeenCalledTimes(1);
+            expect(
+                ConverseCommandMock.mock.calls[0][0].toolConfig
+            ).toBeUndefined();
         });
 
         it('returns an error choice when the SDK call fails', async () => {
@@ -680,6 +824,7 @@ describe('BedrockAIChatInterface', () => {
                 role: 'assistant',
                 content: null,
                 functionCall: {
+                    id: 'abc',
                     name: 'get_weather',
                     arguments: { city: 'Paris' },
                 },
@@ -804,9 +949,9 @@ describe('unsupported inference parameters', () => {
         );
 
         expect(sendMock).toHaveBeenCalledTimes(1);
-        expect(
-            ConverseCommandMock.mock.calls[0][0].inferenceConfig
-        ).toEqual({ topP: 0.9 });
+        expect(ConverseCommandMock.mock.calls[0][0].inferenceConfig).toEqual({
+            topP: 0.9,
+        });
     });
 
     it('retries a stream that fails before any output and caches top_p', async () => {

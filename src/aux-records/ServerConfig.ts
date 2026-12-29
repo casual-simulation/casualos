@@ -920,9 +920,7 @@ Because repo/add_updates is a very common permission, we periodically cache perm
             unsupportedInferenceParameters: z
                 .record(
                     z.string().min(1),
-                    z
-                        .array(z.enum(['temperature', 'topP', 'maxTokens']))
-                        .min(1)
+                    z.array(z.enum(['temperature', 'topP', 'maxTokens'])).min(1)
                 )
                 .optional()
                 .describe(
@@ -1067,6 +1065,112 @@ Because repo/add_updates is a very common permission, we periodically cache perm
                     .prefault({})
                     .describe(
                         'Custom token modifier ratio per model. The key is the model name and the value is the cost multiplier.'
+                    ),
+                tools: z
+                    .object({
+                        enabled: z
+                            .boolean()
+                            .optional()
+                            .prefault(false)
+                            .describe(
+                                'Whether models may call server-side tools during ai.chat and ai.stream.chat. Defaults to false. When false, tools are never offered, even if a script requests them. When true, a script can request tools with ai.chat(messages, { tools: true }) or a list of tool names. Scripts can only use tools that are enabled here.'
+                            ),
+                        maxRounds: z
+                            .int()
+                            .min(1)
+                            .max(20)
+                            .optional()
+                            .prefault(5)
+                            .describe(
+                                'The maximum number of model calls in one chat while tools are running, including the call that produces the final answer. Defaults to 5. Each call is counted toward AI chat token metrics and subscription limits.'
+                            ),
+                        builtIn: z
+                            .object({
+                                weather: z
+                                    .boolean()
+                                    .optional()
+                                    .prefault(true)
+                                    .describe(
+                                        'Whether the get_weather tool is offered. It uses Open-Meteo (geocoding and forecast) and does not need an API key. Defaults to true when tools are enabled.'
+                                    ),
+                                time: z
+                                    .boolean()
+                                    .optional()
+                                    .prefault(true)
+                                    .describe(
+                                        'Whether the get_current_time tool is offered. It accepts an IANA timezone and defaults to UTC. Defaults to true when tools are enabled.'
+                                    ),
+                                fetchUrl: z
+                                    .union([
+                                        z.boolean(),
+                                        z.object({
+                                            timeoutMs: z
+                                                .int()
+                                                .positive()
+                                                .max(60_000)
+                                                .optional()
+                                                .describe(
+                                                    'How long a fetch may take, in milliseconds, including redirects. Defaults to 10000.'
+                                                ),
+                                            maxBytes: z
+                                                .int()
+                                                .positive()
+                                                .max(5_000_000)
+                                                .optional()
+                                                .describe(
+                                                    'The maximum response body size in bytes. Defaults to 1000000.'
+                                                ),
+                                            maxRedirects: z
+                                                .int()
+                                                .min(0)
+                                                .max(5)
+                                                .optional()
+                                                .describe(
+                                                    'The maximum number of redirects to follow. Each redirect is checked for private and metadata addresses. Defaults to 3.'
+                                                ),
+                                        }),
+                                    ])
+                                    .optional()
+                                    .prefault(true)
+                                    .describe(
+                                        'Whether the fetch_url tool is offered. true uses the default limits. An object enables the tool and overrides the timeout, response size, or redirect cap. false disables it. fetch_url is GET-only, returns readable text, and refuses private, loopback, link-local, and metadata addresses, including after DNS resolution and redirects. Defaults to true when tools are enabled.'
+                                    ),
+                                webSearch: z
+                                    .object({
+                                        provider: z
+                                            .enum(['brave', 'tavily'])
+                                            .describe(
+                                                'The search backend. "brave" calls the Brave Search API. "tavily" calls the Tavily Search API.'
+                                            ),
+                                        apiKey: z
+                                            .string()
+                                            .min(1)
+                                            .describe(
+                                                'The API key for the selected search provider. The web_search tool is not offered when this is omitted.'
+                                            ),
+                                        maxResults: z
+                                            .int()
+                                            .min(1)
+                                            .max(10)
+                                            .optional()
+                                            .describe(
+                                                'The default maximum number of search results. Defaults to 5.'
+                                            ),
+                                    })
+                                    .optional()
+                                    .describe(
+                                        'Web search for the web_search tool. Omit this, or omit the API key, and the tool is not offered. No search backend is enabled by default.'
+                                    ),
+                            })
+                            .optional()
+                            .prefault({})
+                            .describe(
+                                'Built-in tools. weather, time, and fetchUrl default to true when tools are enabled. web_search is offered only when webSearch.provider and webSearch.apiKey are set.'
+                            ),
+                    })
+                    .optional()
+                    .describe(
+                        'Server-side tools for Chat AI. Omit this to leave tools disabled. Example: { "enabled": true, "maxRounds": 5, "builtIn": { "weather": true, "time": true, "fetchUrl": true, "webSearch": { "provider": "brave", "apiKey": "..." } } }.'
                     ),
             })
             .optional()

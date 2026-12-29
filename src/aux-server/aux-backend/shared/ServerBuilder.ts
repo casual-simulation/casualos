@@ -83,6 +83,7 @@ import {
     LoomController,
     AnthropicAIChatInterface,
     BedrockAIChatInterface,
+    createBuiltInToolRegistry,
     mapAllowedChatModels,
     WebhookRecordsController,
     ProxyController,
@@ -1884,6 +1885,19 @@ export class ServerBuilder implements SubscriptionLike {
                         allowedChatSubscriptionTiers:
                             options.ai.chat.allowedSubscriptionTiers,
                         tokenModifierRatio: options.ai.chat.tokenModifierRatio,
+                        ...(options.ai.chat.tools?.enabled
+                            ? {
+                                  tools: {
+                                      enabled: true as const,
+                                      maxRounds:
+                                          options.ai.chat.tools.maxRounds,
+                                      registry: createBuiltInToolRegistry(
+                                          options.ai.chat.tools
+                                      ),
+                                      config: options.ai.chat.tools,
+                                  },
+                              }
+                            : {}),
                     },
                 };
             }

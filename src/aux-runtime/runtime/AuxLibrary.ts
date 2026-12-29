@@ -5467,6 +5467,12 @@ export function createDefaultLibrary(context: AuxGlobalContext) {
      * const response = await ai.chat("Hello!");
      * console.log(response);
      *
+     * @example Ask for the weather. The server must have ai.chat.tools.enabled.
+     * const response = await ai.chat("What is the weather in Paris?", {
+     *     tools: ['get_weather']
+     * });
+     * console.log(response);
+     *
      * @dochash actions/ai
      * @doctitle AI Actions
      * @docsidebar AI
@@ -5646,6 +5652,15 @@ export function createDefaultLibrary(context: AuxGlobalContext) {
      *
      * @example Send a message to the AI and log the response.
      * const response = await ai.stream.chat("Hello!");
+     *
+     * for await (let message of response) {
+     *    console.log(message);
+     * }
+     *
+     * @example Stream an answer that can look up the current time.
+     * const response = await ai.stream.chat("What time is it in Tokyo?", {
+     *     tools: true
+     * });
      *
      * for await (let message of response) {
      *    console.log(message);

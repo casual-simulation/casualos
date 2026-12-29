@@ -17,12 +17,13 @@
  */
 import type { Content, GenerateContentResponse, Part } from '@google/genai';
 import { GoogleGenAI } from '@google/genai';
-import type {
-    AIChatInterface,
-    AIChatInterfaceRequest,
-    AIChatInterfaceResponse,
-    AIChatInterfaceStreamResponse,
-    AIChatMessage,
+import {
+    warnIfToolsIgnored,
+    type AIChatInterface,
+    type AIChatInterfaceRequest,
+    type AIChatInterfaceResponse,
+    type AIChatInterfaceStreamResponse,
+    type AIChatMessage,
 } from './AIChatInterface';
 import { traced } from './tracing/TracingDecorators';
 import type { SpanOptions } from '@opentelemetry/api';
@@ -60,6 +61,10 @@ export class GoogleAIChatInterface implements AIChatInterface {
     async chat(
         request: AIChatInterfaceRequest
     ): Promise<AIChatInterfaceResponse> {
+        // TODO(ai-tools): Server-side tool calling is implemented for AWS Bedrock
+        // (see AIChatToolLoop). This provider still ignores request.tools.
+        // Map Gemini function declarations before offering tools to Google models.
+        warnIfToolsIgnored('GoogleAIChatInterface', request);
         try {
             const messages = request.messages.map((m) => mapMessage(m));
 
@@ -156,6 +161,8 @@ export class GoogleAIChatInterface implements AIChatInterface {
     async *chatStream(
         request: AIChatInterfaceRequest
     ): AsyncIterable<AIChatInterfaceStreamResponse> {
+        // TODO(ai-tools): Streamed Gemini function calls are not mapped yet. See chat().
+        warnIfToolsIgnored('GoogleAIChatInterface', request);
         try {
             const messages = request.messages.map((m) => mapMessage(m));
 
